@@ -781,3 +781,71 @@ test "impedance: network input impedance and Smith chart CSV" {
     Err(message) => fail(message)
   }
 }
+
+///|
+test "de-embed: removing a fixture recovers the device under test" {
+  let fixture = unwrap_network(
+    @moonbit-touchstone.parse_s2p(series_resistor_text()),
+  )
+  let dut = unwrap_network(@moonbit-touchstone.parse_s2p(l_network_text()))
+  // Measured = fixture before DUT; deembed_left recovers the L network
+  // S = [[0.2, 0.4], [0.4, -0.2]].
+  let measured_left = unwrap_network(fixture.cascade(dut))
+  let recovered_left = unwrap_network(measured_left.deembed_left(fixture))
+  assert_complex_close(
+    recovered_left.param_at(0, 0, 0).unwrap(),
+    c(0.2, 0.0),
+    1.0e-9,
+  )
+  assert_complex_close(
+    recovered_left.param_at(0, 1, 0).unwrap(),
+    c(0.4, 0.0),
+    1.0e-9,
+  )
+  assert_complex_close(
+    recovered_left.param_at(0, 1, 1).unwrap(),
+    c(-0.2, 0.0),
+    1.0e-9,
+  )
+  // Measured = DUT before fixture; deembed_right recovers it too.
+  let measured_right = unwrap_network(dut.cascade(fixture))
+  let recovered_right = unwrap_network(measured_right.deembed_right(fixture))
+  assert_complex_close(
+    recovered_right.param_at(0, 0, 0).unwrap(),
+    c(0.2, 0.0),
+    1.0e-9,
+  )
+  assert_complex_close(
+    recovered_right.param_at(0, 1, 0).unwrap(),
+    c(0.4, 0.0),
+    1.0e-9,
+  )
+  // De-embedding an ideal through changes nothing.
+  let through = unwrap_network(
+    @moonbit-touchstone.parse_s2p(through_text(50.0)),
+  )
+  let unchanged = unwrap_network(dut.deembed_left(through))
+  assert_complex_close(
+    unchanged.param_at(0, 1, 0).unwrap(),
+    c(0.4, 0.0),
+    1.0e-9,
+  )
+}
+
+///|
+test "de-embed: mismatched datasets are errors" {
+  let dut = unwrap_network(@moonbit-touchstone.parse_s2p(l_network_text()))
+  let other_freq = unwrap_network(
+    @moonbit-touchstone.parse_s2p(
+      "# GHz S RI R 50\n2.0  0.3333333333333333 0  0.6666666666666666 0  0.6666666666666666 0  0.3333333333333333 0\n",
+    ),
+  )
+  assert_true(dut.deembed_left(other_freq) is Err(_))
+  let load = unwrap_network(
+    @moonbit-touchstone.parse_s1p(
+      "# GHz S RI R 50\n1.0  0.3333333333333333 0\n",
+    ),
+  )
+  assert_true(dut.deembed_left(load) is Err(_))
+  assert_true(load.deembed_right(dut) is Err(_))
+}

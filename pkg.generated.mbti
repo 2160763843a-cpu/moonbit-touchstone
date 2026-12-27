@@ -93,6 +93,8 @@ pub(all) struct Network {
   matrices : Array[Array[Array[Complex]]]
 }
 pub fn Network::cascade(Self, Self) -> Result[Self, String]
+pub fn Network::deembed_left(Self, Self) -> Result[Self, String]
+pub fn Network::deembed_right(Self, Self) -> Result[Self, String]
 pub fn Network::freq_at(Self, Int32) -> Double?
 pub fn Network::freq_max(Self) -> Double?
 pub fn Network::freq_min(Self) -> Double?
