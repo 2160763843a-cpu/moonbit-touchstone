@@ -625,3 +625,85 @@ test "touchstone write: 1-port load and kind preserved" {
   let z_network = unwrap_network(network.to_z())
   assert_true(z_network.to_touchstone().contains(" Z RI "))
 }
+
+///|
+test "interpolation: midpoint of two known points" {
+  // S11 goes 0 -> 0.2+0.4i and S21 goes 1 -> 0.5 between 1 and 2 GHz,
+  // so at 1.5 GHz linear interpolation gives exactly the averages.
+  let network = unwrap_network(
+    @moonbit-touchstone.parse_s2p(
+      "# GHz S RI R 50\n" +
+      "1.0  0 0  1 0  1 0  0 0\n" +
+      "2.0  0.2 0.4  0.5 0  0.5 0  0.2 -0.4\n",
+    ),
+  )
+  let mid = match network.interpolate_at(1.5e9) {
+    Ok(matrix) => matrix
+    Err(message) => fail(message)
+  }
+  assert_complex_close(mid[0][0], c(0.1, 0.2), 1.0e-12)
+  assert_complex_close(mid[1][0], c(0.75, 0.0), 1.0e-12)
+  assert_complex_close(mid[1][1], c(0.1, -0.2), 1.0e-12)
+  // Quarter point: t = 0.25.
+  match network.param_interpolated_at(1.25e9, 0, 0) {
+    Ok(s11) => assert_complex_close(s11, c(0.05, 0.1), 1.0e-12)
+    Err(message) => fail(message)
+  }
+  // Exact endpoints return the stored matrices unchanged.
+  match network.param_interpolated_at(1.0e9, 1, 0) {
+    Ok(s21) => assert_complex_close(s21, c(1.0, 0.0), 1.0e-12)
+    Err(message) => fail(message)
+  }
+  match network.param_interpolated_at(2.0e9, 1, 0) {
+    Ok(s21) => assert_complex_close(s21, c(0.5, 0.0), 1.0e-12)
+    Err(message) => fail(message)
+  }
+}
+
+///|
+test "interpolation: resample onto a new sweep" {
+  let network = unwrap_network(
+    @moonbit-touchstone.parse_s1p(
+      "# GHz S RI R 50\n1.0  0 0\n2.0  0.2 0.4\n3.0  0.4 0.8\n",
+    ),
+  )
+  let resampled = unwrap_network(network.resample([1.5e9, 2.0e9, 2.5e9]))
+  assert_eq(resampled.point_count(), 3)
+  assert_eq(resampled.ports, 1)
+  assert_eq(resampled.z0, 50.0)
+  assert_complex_close(
+    resampled.param_at(0, 0, 0).unwrap(),
+    c(0.1, 0.2),
+    1.0e-12,
+  )
+  assert_complex_close(
+    resampled.param_at(2, 0, 0).unwrap(),
+    c(0.3, 0.6),
+    1.0e-12,
+  )
+}
+
+///|
+test "interpolation: out of range and bad sweeps are errors" {
+  let network = unwrap_network(
+    @moonbit-touchstone.parse_s1p("# GHz S RI R 50\n1.0  0 0\n2.0  0.2 0.4\n"),
+  )
+  assert_true(network.interpolate_at(0.5e9) is Err(_))
+  assert_true(network.interpolate_at(2.5e9) is Err(_))
+  assert_true(network.resample([1.5e9, 3.0e9]) is Err(_))
+  assert_true(network.param_interpolated_at(1.5e9, 0, 1) is Err(_))
+  // Single point: exact hit works, anything else is out of range.
+  let single = unwrap_network(
+    @moonbit-touchstone.parse_s1p("# GHz S RI R 50\n1.0  0.1 0.2\n"),
+  )
+  match single.param_interpolated_at(1.0e9, 0, 0) {
+    Ok(s11) => assert_complex_close(s11, c(0.1, 0.2), 1.0e-12)
+    Err(message) => fail(message)
+  }
+  assert_true(single.interpolate_at(1.1e9) is Err(_))
+  // Non-increasing sweep is rejected instead of dividing by zero.
+  let backwards = unwrap_network(
+    @moonbit-touchstone.parse_s1p("# GHz S RI R 50\n2.0  0 0\n1.0  0.2 0.4\n"),
+  )
+  assert_true(backwards.interpolate_at(1.5e9) is Err(_))
+}
