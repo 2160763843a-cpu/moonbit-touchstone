@@ -1,0 +1,80 @@
+// Generated file, DON'T EDIT IT
+package "2160763843a-cpu/moonbit-touchstone"
+
+import {
+  "moonbitlang/core/debug",
+}
+
+// Values
+pub let imag_unit : Complex
+
+pub fn parse_s1p(String) -> Result[Network, String]
+
+pub fn parse_s2p(String) -> Result[Network, String]
+
+pub fn parse_touchstone(String, Int32) -> Result[Network, String]
+
+pub fn parse_touchstone_auto(String) -> Result[Network, String]
+
+// Errors
+
+// Types and methods
+#derive(Eq, @debug.Debug)
+pub(all) struct Complex {
+  re : Double
+  im : Double
+}
+pub fn Complex::abs(Self) -> Double
+pub fn Complex::abs_sq(Self) -> Double
+pub fn Complex::arg(Self) -> Double
+pub fn Complex::arg_deg(Self) -> Double
+pub fn Complex::conj(Self) -> Self
+pub fn Complex::div_real(Self, Double) -> Self
+pub fn Complex::from_polar(Double, Double) -> Self
+pub fn Complex::from_polar_deg(Double, Double) -> Self
+pub fn Complex::is_close(Self, Self, tolerance? : Double) -> Bool
+pub fn Complex::new(Double, Double) -> Self
+pub fn Complex::one() -> Self
+pub fn Complex::real(Double) -> Self
+pub fn Complex::reciprocal(Self) -> Self
+pub fn Complex::scale(Self, Double) -> Self
+pub fn Complex::zero() -> Self
+pub impl Add for Complex
+pub impl Div for Complex
+pub impl Mul for Complex
+pub impl Neg for Complex
+pub impl Sub for Complex
+
+#derive(Eq, @debug.Debug)
+pub(all) enum DataFormat {
+  RI
+  MA
+  DB
+}
+
+#derive(@debug.Debug)
+pub(all) struct Network {
+  ports : Int32
+  z0 : Double
+  kind : ParamKind
+  freqs : Array[Double]
+  matrices : Array[Array[Array[Complex]]]
+}
+pub fn Network::freq_at(Self, Int32) -> Double?
+pub fn Network::freq_max(Self) -> Double?
+pub fn Network::freq_min(Self) -> Double?
+pub fn Network::matrix_at(Self, Int32) -> Array[Array[Complex]]?
+pub fn Network::param_at(Self, Int32, Int32, Int32) -> Complex?
+pub fn Network::point_count(Self) -> Int32
+
+#derive(Eq, @debug.Debug)
+pub(all) enum ParamKind {
+  S
+  Y
+  Z
+}
+pub fn ParamKind::name(Self) -> String
+
+// Type aliases
+
+// Traits

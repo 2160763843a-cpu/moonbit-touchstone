@@ -1,0 +1,111 @@
+///|
+/// Which kind of network parameters a `Network` stores.
+///
+/// - `S`: scattering parameters, dimensionless, referenced to `z0`.
+/// - `Y`: admittance parameters, in siemens.
+/// - `Z`: impedance parameters, in ohms.
+#derive(Debug, Eq)
+pub(all) enum ParamKind {
+  S
+  Y
+  Z
+}
+
+///|
+/// Short uppercase name of a parameter kind: `"S"`, `"Y"` or `"Z"`.
+pub fn ParamKind::name(self : ParamKind) -> String {
+  match self {
+    S => "S"
+    Y => "Y"
+    Z => "Z"
+  }
+}
+
+///|
+/// A frequency-swept network-parameter dataset, as parsed from a
+/// Touchstone file.
+///
+/// - `ports`: number of ports (1 or 2 in v0.1.0).
+/// - `z0`: reference impedance in ohms (the `R` value of the option line).
+/// - `kind`: whether `matrices` holds S, Y or Z parameters.
+/// - `freqs`: frequency points in Hz, in file order.
+/// - `matrices`: one `ports x ports` row-major matrix per frequency point,
+///   so `matrices[i][row][col]` is the parameter at `freqs[i]` for the
+///   response at port `row + 1` due to excitation at port `col + 1`.
+///   For a 2-port S matrix this is `[[S11, S12], [S21, S22]]`.
+#derive(Debug)
+pub(all) struct Network {
+  ports : Int32
+  z0 : Double
+  kind : ParamKind
+  freqs : Array[Double]
+  matrices : Array[Array[Array[Complex]]]
+}
+
+///|
+/// Number of frequency points in the dataset.
+pub fn Network::point_count(self : Network) -> Int32 {
+  self.freqs.length()
+}
+
+///|
+/// Frequency in Hz at point `index`, or `None` if out of range.
+pub fn Network::freq_at(self : Network, index : Int32) -> Double? {
+  self.freqs.get(index)
+}
+
+///|
+/// Parameter matrix at frequency point `index` (row-major,
+/// `matrix[row][col]`), or `None` if out of range.
+pub fn Network::matrix_at(
+  self : Network,
+  index : Int32,
+) -> Array[Array[Complex]]? {
+  self.matrices.get(index)
+}
+
+///|
+/// Single parameter value at frequency point `index`, response port
+/// `row + 1`, excitation port `col + 1` (both 0-based), or `None` if any
+/// index is out of range. For example `param_at(i, 1, 0)` is S21.
+pub fn Network::param_at(
+  self : Network,
+  index : Int32,
+  row : Int32,
+  col : Int32,
+) -> Complex? {
+  match self.matrices.get(index) {
+    Some(matrix) =>
+      match matrix.get(row) {
+        Some(r) => r.get(col)
+        None => None
+      }
+    None => None
+  }
+}
+
+///|
+/// Lowest frequency in Hz, or `None` for an empty dataset.
+pub fn Network::freq_min(self : Network) -> Double? {
+  let mut result : Double? = None
+  for f in self.freqs {
+    match result {
+      None => result = Some(f)
+      Some(current) => if f < current { result = Some(f) }
+    }
+  }
+  result
+}
+
+///|
+/// Highest frequency in Hz, or `None` for an empty dataset.
+pub fn Network::freq_max(self : Network) -> Double? {
+  let mut result : Double? = None
+  for f in self.freqs {
+    match result {
+      None => result = Some(f)
+      Some(current) => if f > current { result = Some(f) }
+    }
+  }
+  result
+}

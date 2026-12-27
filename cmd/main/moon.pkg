@@ -1,0 +1,5 @@
+// import {
+//   "username/moonbit-touchstone" @lib,
+// }
+
+pkgtype(kind: "executable")
