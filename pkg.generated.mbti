@@ -68,6 +68,16 @@ pub(all) enum DataFormat {
   DB
 }
 
+#derive(Eq, @debug.Debug)
+pub(all) enum FreqUnit {
+  Hz
+  KHz
+  MHz
+  GHz
+}
+pub fn FreqUnit::name(Self) -> String
+pub fn FreqUnit::scale(Self) -> Double
+
 #derive(@debug.Debug)
 pub(all) struct Network {
   ports : Int32
@@ -93,6 +103,7 @@ pub fn Network::to_csv(Self) -> String
 pub fn Network::to_json(Self) -> String
 pub fn Network::to_kind(Self, ParamKind) -> Result[Self, String]
 pub fn Network::to_s(Self) -> Result[Self, String]
+pub fn Network::to_touchstone(Self, format? : DataFormat, unit? : FreqUnit) -> String
 pub fn Network::to_y(Self) -> Result[Self, String]
 pub fn Network::to_z(Self) -> Result[Self, String]
 pub fn Network::vswr_at(Self, Int32) -> Result[Double, String]

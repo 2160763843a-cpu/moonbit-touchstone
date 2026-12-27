@@ -545,3 +545,83 @@ test "number formatting helpers" {
   assert_eq(@moonbit-touchstone.format_fixed(-0.125, 2), "-0.13")
   assert_eq(@moonbit-touchstone.format_fixed(2.0, 3), "2.000")
 }
+
+///|
+test "touchstone write: RI round trip preserves values" {
+  let network = unwrap_network(
+    @moonbit-touchstone.parse_s2p(
+      "# GHz S RI R 50\n" +
+      "0.5  0.1 0.01  0.9 -0.02  0.8 0.03  0.2 -0.04\n" +
+      "1.0  0.3333333333333333 0  0.6666666666666666 0  0.6666666666666666 0  0.3333333333333333 0\n",
+    ),
+  )
+  let text = network.to_touchstone()
+  assert_true(text.has_prefix("# GHz S RI R 50\n"))
+  let reparsed = unwrap_network(@moonbit-touchstone.parse_s2p(text))
+  assert_eq(reparsed.point_count(), 2)
+  assert_eq(reparsed.z0, 50.0)
+  for i in 0..<2 {
+    assert_close(reparsed.freqs[i], network.freqs[i], 1.0e-3)
+    for row in 0..<2 {
+      for col in 0..<2 {
+        assert_complex_close(
+          reparsed.param_at(i, row, col).unwrap(),
+          network.param_at(i, row, col).unwrap(),
+          1.0e-12,
+        )
+      }
+    }
+  }
+}
+
+///|
+test "touchstone write: MA and DB formats and MHz unit round trip" {
+  let network = unwrap_network(@moonbit-touchstone.parse_s2p(l_network_text()))
+  for
+    format in [
+      @moonbit-touchstone.DataFormat::MA,
+      @moonbit-touchstone.DataFormat::DB,
+    ] {
+    let text = network.to_touchstone(
+      format~,
+      unit=@moonbit-touchstone.FreqUnit::MHz,
+    )
+    assert_true(text.contains("MHz S"))
+    // 1 GHz written in MHz is 1000.
+    assert_true(text.contains("\n1000 "))
+    let reparsed = unwrap_network(@moonbit-touchstone.parse_s2p(text))
+    assert_close(reparsed.freqs[0], 1.0e9, 1.0)
+    // L network S = [[0.2, 0.4], [0.4, -0.2]] survives MA/DB encoding.
+    assert_complex_close(
+      reparsed.param_at(0, 0, 0).unwrap(),
+      c(0.2, 0.0),
+      1.0e-12,
+    )
+    assert_complex_close(
+      reparsed.param_at(0, 1, 1).unwrap(),
+      c(-0.2, 0.0),
+      1.0e-12,
+    )
+  }
+}
+
+///|
+test "touchstone write: 1-port load and kind preserved" {
+  // 100 ohm load: S11 = 1/3 in a 50 ohm system.
+  let network = unwrap_network(
+    @moonbit-touchstone.parse_s1p(
+      "# GHz S RI R 50\n1.0  0.3333333333333333 0\n",
+    ),
+  )
+  let text = network.to_touchstone(unit=@moonbit-touchstone.FreqUnit::Hz)
+  assert_true(text.has_prefix("# Hz S RI R 50\n1000000000 "))
+  let reparsed = unwrap_network(@moonbit-touchstone.parse_s1p(text))
+  assert_complex_close(
+    reparsed.param_at(0, 0, 0).unwrap(),
+    c(1.0 / 3.0, 0.0),
+    1.0e-12,
+  )
+  // A Z-parameter network writes its kind into the option line.
+  let z_network = unwrap_network(network.to_z())
+  assert_true(z_network.to_touchstone().contains(" Z RI "))
+}
