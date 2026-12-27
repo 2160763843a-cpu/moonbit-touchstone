@@ -10,6 +10,10 @@ pub fn abcd_to_s(Array[Array[Complex]], Double) -> Result[Array[Array[Complex]],
 
 pub fn convert_matrix(Array[Array[Complex]], ParamKind, ParamKind, Double) -> Result[Array[Array[Complex]], String]
 
+pub fn format_fixed(Double, Int32) -> String
+
+pub fn format_freq(Double) -> String
+
 pub let imag_unit : Complex
 
 pub fn insertion_loss_db(Complex) -> Double
@@ -84,6 +88,9 @@ pub fn Network::param_at(Self, Int32, Int32, Int32) -> Complex?
 pub fn Network::point_count(Self) -> Int32
 pub fn Network::renormalize(Self, Double) -> Result[Self, String]
 pub fn Network::return_loss_at(Self, Int32) -> Result[Double, String]
+pub fn Network::summary(Self) -> String
+pub fn Network::to_csv(Self) -> String
+pub fn Network::to_json(Self) -> String
 pub fn Network::to_kind(Self, ParamKind) -> Result[Self, String]
 pub fn Network::to_s(Self) -> Result[Self, String]
 pub fn Network::to_y(Self) -> Result[Self, String]
