@@ -707,3 +707,77 @@ test "interpolation: out of range and bad sweeps are errors" {
   )
   assert_true(backwards.interpolate_at(1.5e9) is Err(_))
 }
+
+///|
+test "impedance: known loads in a 50 ohm system" {
+  // 100 ohm load: gamma = (100-50)/(100+50) = 1/3.
+  match @moonbit-touchstone.reflection_coefficient(c(100.0, 0.0), 50.0) {
+    Ok(gamma) => assert_complex_close(gamma, c(1.0 / 3.0, 0.0), 1.0e-12)
+    Err(message) => fail(message)
+  }
+  // Inverse: gamma = 1/3 -> Zin = 50 * (4/3)/(2/3) = 100 ohm.
+  match @moonbit-touchstone.input_impedance(c(1.0 / 3.0, 0.0), 50.0) {
+    Ok(zin) => assert_complex_close(zin, c(100.0, 0.0), 1.0e-9)
+    Err(message) => fail(message)
+  }
+  // Matched, short, and a reactive load Zin = 50 + 50i (gamma = 0.2+0.4i).
+  match @moonbit-touchstone.input_impedance(c(0.0, 0.0), 50.0) {
+    Ok(zin) => assert_complex_close(zin, c(50.0, 0.0), 1.0e-12)
+    Err(message) => fail(message)
+  }
+  match @moonbit-touchstone.input_impedance(c(-1.0, 0.0), 50.0) {
+    Ok(zin) => assert_complex_close(zin, c(0.0, 0.0), 1.0e-12)
+    Err(message) => fail(message)
+  }
+  match @moonbit-touchstone.reflection_coefficient(c(50.0, 50.0), 50.0) {
+    Ok(gamma) => assert_complex_close(gamma, c(0.2, 0.4), 1.0e-12)
+    Err(message) => fail(message)
+  }
+  // Open circuit is an error, not infinity.
+  assert_true(@moonbit-touchstone.input_impedance(c(1.0, 0.0), 50.0) is Err(_))
+  // Normalized impedance of the 100 ohm load is exactly 2.
+  assert_complex_close(
+    @moonbit-touchstone.normalized_impedance(c(100.0, 0.0), 50.0),
+    c(2.0, 0.0),
+    1.0e-12,
+  )
+}
+
+///|
+test "impedance: network input impedance and Smith chart CSV" {
+  // 100 ohm load sweep: S11 = 1/3 at every point.
+  let load = unwrap_network(
+    @moonbit-touchstone.parse_s1p(
+      "# GHz S RI R 50\n0.5  0.3333333333333333 0\n1.0  0.3333333333333333 0\n",
+    ),
+  )
+  match load.input_impedance_at(1) {
+    Ok(zin) => assert_complex_close(zin, c(100.0, 0.0), 1.0e-9)
+    Err(message) => fail(message)
+  }
+  assert_true(load.input_impedance_at(5) is Err(_))
+  assert_true(load.input_impedance_at(0, port=1) is Err(_))
+  // Series resistor 2-port: looking into port 1 with port 2 terminated
+  // in 50 ohm gives 50 (series) + 50 (load) = 100 ohm.
+  let resistor = unwrap_network(
+    @moonbit-touchstone.parse_s2p(series_resistor_text()),
+  )
+  match resistor.input_impedance_at(0) {
+    Ok(zin) => assert_complex_close(zin, c(100.0, 0.0), 1.0e-9)
+    Err(message) => fail(message)
+  }
+  match load.smith_chart_csv() {
+    Ok(csv) => {
+      assert_true(
+        csv.has_prefix(
+          "freq_hz,gamma_re,gamma_im,zin_re,zin_im,znorm_re,znorm_im\n",
+        ),
+      )
+      // 1 GHz row: gamma = 1/3, Zin = 100, normalized = 2.
+      assert_true(csv.contains("1000000000,0.3333333333333333,0,"))
+      // Zin column is 100 ohm up to the truncated fixture digits.
+      assert_true(csv.contains(",99.9999999999999"))
+    }
+    Err(message) => fail(message)
+  }
+}
