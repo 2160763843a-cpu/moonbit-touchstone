@@ -1,7 +1,15 @@
 import {
   "2160763843a-cpu/moonbit-touchstone" @touchstone,
   "moonbitlang/core/env",
+  "moonbitlang/core/async",
   "moonbitlang/core/async/fs",
 }
+
+// `moonbitlang/core/async` is imported only to enable `async fn main`;
+// it is never referenced directly, hence the unused_package warning off.
+
+warnings = "-unused_package"
+
+supported_targets = "-all+native+wasm"
 
 pkgtype(kind: "executable")
