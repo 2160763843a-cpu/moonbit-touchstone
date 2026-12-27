@@ -1,5 +1,7 @@
 import {
   "2160763843a-cpu/moonbit-touchstone" @touchstone,
+  "moonbitlang/core/env",
+  "moonbitlang/core/async/fs",
 }
 
 pkgtype(kind: "executable")
