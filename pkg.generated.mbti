@@ -6,7 +6,13 @@ import {
 }
 
 // Values
+pub fn abcd_to_s(Array[Array[Complex]], Double) -> Result[Array[Array[Complex]], String]
+
+pub fn convert_matrix(Array[Array[Complex]], ParamKind, ParamKind, Double) -> Result[Array[Array[Complex]], String]
+
 pub let imag_unit : Complex
+
+pub fn insertion_loss_db(Complex) -> Double
 
 pub fn parse_s1p(String) -> Result[Network, String]
 
@@ -15,6 +21,12 @@ pub fn parse_s2p(String) -> Result[Network, String]
 pub fn parse_touchstone(String, Int32) -> Result[Network, String]
 
 pub fn parse_touchstone_auto(String) -> Result[Network, String]
+
+pub fn return_loss_db(Complex) -> Double
+
+pub fn s_to_abcd(Array[Array[Complex]], Double) -> Result[Array[Array[Complex]], String]
+
+pub fn vswr(Complex) -> Double
 
 // Errors
 
@@ -60,12 +72,23 @@ pub(all) struct Network {
   freqs : Array[Double]
   matrices : Array[Array[Array[Complex]]]
 }
+pub fn Network::cascade(Self, Self) -> Result[Self, String]
 pub fn Network::freq_at(Self, Int32) -> Double?
 pub fn Network::freq_max(Self) -> Double?
 pub fn Network::freq_min(Self) -> Double?
+pub fn Network::group_delay_at(Self, Int32) -> Result[Double, String]
+pub fn Network::group_delays(Self) -> Result[Array[Double], String]
+pub fn Network::insertion_loss_at(Self, Int32) -> Result[Double, String]
 pub fn Network::matrix_at(Self, Int32) -> Array[Array[Complex]]?
 pub fn Network::param_at(Self, Int32, Int32, Int32) -> Complex?
 pub fn Network::point_count(Self) -> Int32
+pub fn Network::renormalize(Self, Double) -> Result[Self, String]
+pub fn Network::return_loss_at(Self, Int32) -> Result[Double, String]
+pub fn Network::to_kind(Self, ParamKind) -> Result[Self, String]
+pub fn Network::to_s(Self) -> Result[Self, String]
+pub fn Network::to_y(Self) -> Result[Self, String]
+pub fn Network::to_z(Self) -> Result[Self, String]
+pub fn Network::vswr_at(Self, Int32) -> Result[Double, String]
 
 #derive(Eq, @debug.Debug)
 pub(all) enum ParamKind {
