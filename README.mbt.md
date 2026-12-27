@@ -10,7 +10,7 @@ MoonBit 生态此前没有现成的 Touchstone 解析与分析库，本项目填
 零第三方依赖，只用 MoonBit 标准库，可编译到 Wasm / JS / Native，
 适合在浏览器端做 S 参数可视化、或在工具链中做自动化验收。
 
-## 功能（v0.1.0）
+## 功能
 
 - **解析** Touchstone 1.0：选项行 `# 单位 参数 格式 R 阻抗`
   （Hz/kHz/MHz/GHz，S/Y/Z，RI/MA/DB），`!` 注释，跨行续行，
@@ -21,16 +21,27 @@ MoonBit 生态此前没有现成的 Touchstone 解析与分析库，本项目填
   按频点取矩阵/单个参数。
 - **参数转换**：S↔Z、S↔Y（含矩阵求逆，奇异矩阵返回错误）、
   2 端口 S↔ABCD、两个 2 端口网络级联、参考阻抗重归一化。
+- **写出**：`Network::to_touchstone` 序列化回 `.s1p`/`.s2p` 文本，
+  可选 RI/MA/DB 格式与频率单位，与解析器往返一致。
+- **插值**：`interpolate_at` / `resample` 复数域线性插值，
+  对齐不同扫频数据；越界报错不外推。
+- **组合与去嵌入**：级联之外，`deembed_left` / `deembed_right`
+  经 ABCD 逆矩阵去除 VNA 夹具（线缆、转接头、launch 结构）。
 - **指标**：回波损耗（dB）、插入损耗（dB）、VSWR、
-  由 S21 相位差分近似的群时延。
-- **导出**：CSV 字符串、JSON 字符串、人类可读 summary 报告。
+  由 S21 相位差分近似的群时延；放大器稳定性 Rollett K 因子、
+  `|Delta|` 与 mu 因子；输入阻抗 / 反射系数 / 归一化阻抗互转。
+- **导出**：CSV 字符串、JSON 字符串、人类可读 summary 报告、
+  Smith 圆图轨迹 CSV（gamma 轨迹 + 输入阻抗 + 归一化阻抗）。
 
 ## 快速开始
 
-运行自带 demo（解析一段内嵌的 `.s2p`，打印报告、CSV、级联与重归一化结果）：
+运行自带 demo（解析一段内嵌的 `.s2p`，打印报告、CSV、级联与重归一化结果），
+或直接读取真实 Touchstone 文件出报告：
 
 ```bash
 moon run cmd/main
+moon run cmd/main -- examples/series-resistor.s2p
+moon run cmd/main -- examples/load-100ohm.s1p
 ```
 
 作为库引用（`moon.mod` 中声明依赖后，在 `moon.pkg` 里 import）：
@@ -79,13 +90,16 @@ test "quick start: parse and measure insertion loss" {
 | 解析 | `parse_s1p(text)`、`parse_s2p(text)`、`parse_touchstone(text, ports)`、`parse_touchstone_auto(text)`，均返回 `Result[Network, String]` |
 | 数据 | `Network::point_count / freq_at / matrix_at / param_at / freq_min / freq_max` |
 | 转换 | `Network::to_s / to_y / to_z / to_kind`、`convert_matrix`、`s_to_abcd`、`abcd_to_s` |
-| 组合 | `Network::cascade(other)`、`Network::renormalize(new_z0)` |
-| 指标 | `return_loss_db`、`insertion_loss_db`、`vswr`、`Network::return_loss_at / insertion_loss_at / vswr_at / group_delay_at / group_delays` |
-| 导出 | `Network::to_csv / to_json / summary`、`format_freq`、`format_fixed` |
+| 写出 | `Network::to_touchstone(format~, unit~)`、`FreqUnit` |
+| 插值 | `Network::interpolate_at / param_interpolated_at / resample` |
+| 组合 | `Network::cascade(other)`、`Network::renormalize(new_z0)`、`Network::deembed_left / deembed_right(fixture)` |
+| 指标 | `return_loss_db`、`insertion_loss_db`、`vswr`、`Network::return_loss_at / insertion_loss_at / vswr_at / group_delay_at / group_delays`、`stability`、`Network::stability_at`、`input_impedance`、`reflection_coefficient`、`Network::input_impedance_at` |
+| 导出 | `Network::to_csv / to_json / summary / smith_chart_csv`、`format_freq`、`format_fixed` |
 | 复数 | `Complex::new / from_polar / from_polar_deg / abs / arg / arg_deg / conj / reciprocal`，运算符 `+ - * /` 与一元 `-` |
 
 示例数据文件在 `examples/` 目录：`series-resistor.s2p`（50 Ω 串联电阻）、
 `load-100ohm.s1p`（100 Ω 负载），文件注释中写明了各自的解析解。
+完整接口说明见 [docs/API.md](docs/API.md)。
 
 ## 测试
 
@@ -96,16 +110,16 @@ moon test --deny-warn
 
 测试 fixture 全部采用解析解已知的网络（串联电阻、L 型网络、理想直通、
 理想延迟线、纯电阻负载），覆盖三种数据格式、单位换算、续行、错误行号、
-转换往返一致性（误差 < 1e-9）、级联、重归一化与指标已知值。
+转换往返一致性（误差 < 1e-9）、级联、重归一化、写出往返、插值、
+去嵌入、稳定性因子与阻抗已知值。GitHub Actions 在 Ubuntu / macOS /
+Windows 三平台跑 `moon check --deny-warn`、格式检查与全目标测试。
 
 ## 路线图
 
 - Touchstone 2.0 关键字行（`[Version]`、`[Number of Ports]`、
   `[Reference]` 多端口参考阻抗等）
 - N 端口（`.s3p` 及以上）解析与转换
-- 频率插值（级联/对比不同频点的数据）
-- 绘图数据导出（Smith 圆图坐标、幅相曲线 SVG）
-- Touchstone 写出（把 `Network` 序列化回 `.s2p` 文本）
+- 幅相曲线 SVG 绘图导出
 - 发布到 mooncakes.io
 
 ## 许可证
