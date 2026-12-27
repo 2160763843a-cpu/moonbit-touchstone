@@ -849,3 +849,81 @@ test "de-embed: mismatched datasets are errors" {
   assert_true(dut.deembed_left(load) is Err(_))
   assert_true(load.deembed_right(dut) is Err(_))
 }
+
+///|
+test "stability: L network known K, Delta and mu" {
+  // L network S = [[0.2, 0.4], [0.4, -0.2]]:
+  // Delta = 0.2*(-0.2) - 0.4*0.4 = -0.20
+  // K = (1 - 0.04 - 0.04 + 0.04) / (2 * 0.16) = 0.96 / 0.32 = 3
+  // mu = (1 - 0.04) / (|-0.2 - (-0.2 * 0.2)| + 0.16) = 0.96 / 0.32 = 3
+  let network = unwrap_network(@moonbit-touchstone.parse_s2p(l_network_text()))
+  match network.stability_at(0) {
+    Ok(figures) => {
+      assert_close(figures.k, 3.0, 1.0e-12)
+      assert_close(figures.delta_abs, 0.2, 1.0e-12)
+      assert_close(figures.mu, 3.0, 1.0e-12)
+      assert_true(figures.unconditionally_stable)
+    }
+    Err(message) => fail(message)
+  }
+  match
+    @moonbit-touchstone.s_delta([
+      [c(0.2, 0.0), c(0.4, 0.0)],
+      [c(0.4, 0.0), c(-0.2, 0.0)],
+    ]) {
+    Ok(delta) => assert_complex_close(delta, c(-0.2, 0.0), 1.0e-12)
+    Err(message) => fail(message)
+  }
+}
+
+///|
+test "stability: amplifier-like and unstable devices" {
+  // Gain device S11 = S22 = 0.5, S21 = 2, S12 = 0.1:
+  // Delta = 0.25 - 0.2 = 0.05
+  // K = (1 - 0.25 - 0.25 + 0.0025) / (2 * 0.2) = 1.25625 -> stable.
+  let amplifier = unwrap_network(
+    @moonbit-touchstone.parse_s2p(
+      "# GHz S RI R 50\n1.0  0.5 0  2 0  0.1 0  0.5 0\n",
+    ),
+  )
+  match amplifier.stability_at(0) {
+    Ok(figures) => {
+      assert_close(figures.k, 1.25625, 1.0e-12)
+      assert_close(figures.delta_abs, 0.05, 1.0e-12)
+      assert_true(figures.unconditionally_stable)
+    }
+    Err(message) => fail(message)
+  }
+  // |S11| > 1 (negative resistance): K < 1, not unconditionally stable.
+  let unstable = unwrap_network(
+    @moonbit-touchstone.parse_s2p(
+      "# GHz S RI R 50\n1.0  1.2 0  2 0  0.1 0  0.5 0\n",
+    ),
+  )
+  match unstable.stability_at(0) {
+    Ok(figures) => {
+      assert_true(figures.k < 1.0)
+      assert_true(!figures.unconditionally_stable)
+    }
+    Err(message) => fail(message)
+  }
+  // Unilateral device (S12 = 0) with matched ports: K is infinite.
+  let unilateral = unwrap_network(
+    @moonbit-touchstone.parse_s2p("# GHz S RI R 50\n1.0  0 0  2 0  0 0  0 0\n"),
+  )
+  match unilateral.stability_at(0) {
+    Ok(figures) => {
+      assert_true(figures.k.is_pos_inf())
+      assert_true(figures.unconditionally_stable)
+    }
+    Err(message) => fail(message)
+  }
+  // 1-port networks and bad indices are errors.
+  let load = unwrap_network(
+    @moonbit-touchstone.parse_s1p(
+      "# GHz S RI R 50\n1.0  0.3333333333333333 0\n",
+    ),
+  )
+  assert_true(load.stability_at(0) is Err(_))
+  assert_true(amplifier.stability_at(9) is Err(_))
+}

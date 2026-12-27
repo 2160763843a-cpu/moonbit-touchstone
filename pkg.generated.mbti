@@ -34,7 +34,11 @@ pub fn reflection_coefficient(Complex, Double) -> Result[Complex, String]
 
 pub fn return_loss_db(Complex) -> Double
 
+pub fn s_delta(Array[Array[Complex]]) -> Result[Complex, String]
+
 pub fn s_to_abcd(Array[Array[Complex]], Double) -> Result[Array[Array[Complex]], String]
+
+pub fn stability(Array[Array[Complex]]) -> Result[Stability, String]
 
 pub fn vswr(Complex) -> Double
 
@@ -111,6 +115,7 @@ pub fn Network::renormalize(Self, Double) -> Result[Self, String]
 pub fn Network::resample(Self, Array[Double]) -> Result[Self, String]
 pub fn Network::return_loss_at(Self, Int32) -> Result[Double, String]
 pub fn Network::smith_chart_csv(Self) -> Result[String, String]
+pub fn Network::stability_at(Self, Int32) -> Result[Stability, String]
 pub fn Network::summary(Self) -> String
 pub fn Network::to_csv(Self) -> String
 pub fn Network::to_json(Self) -> String
@@ -128,6 +133,14 @@ pub(all) enum ParamKind {
   Z
 }
 pub fn ParamKind::name(Self) -> String
+
+#derive(@debug.Debug)
+pub(all) struct Stability {
+  k : Double
+  delta_abs : Double
+  mu : Double
+  unconditionally_stable : Bool
+}
 
 // Type aliases
 
