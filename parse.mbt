@@ -27,6 +27,8 @@ priv struct ParseOptions {
   mut two_port_order_12_21 : Bool
   // Touchstone 2.0 `[Number of Frequencies]`, -1 when not declared.
   mut expected_frequencies : Int32
+  // Touchstone 2.0 `[Number of Noise Frequencies]`, -1 when not declared.
+  mut expected_noise_frequencies : Int32
 }
 
 ///|
@@ -39,6 +41,7 @@ fn default_options() -> ParseOptions {
     reference_locked: false,
     two_port_order_12_21: false,
     expected_frequencies: -1,
+    expected_noise_frequencies: -1,
   }
 }
 
@@ -66,7 +69,7 @@ priv struct Token {
 /// port, or real/imaginary pairs; all ports must share one real value,
 /// since `Network` carries a single `z0`), `[Matrix Format] Full`,
 /// `[Two-Port Data Order]` (`21_12` or `12_21`), `[Network Data]`,
-/// `[Noise Data]` (skipped), `[Begin Information]` / `[End Information]`
+/// `[Noise Data]` (parsed into `Network.noise`), `[Begin Information]` / `[End Information]`
 /// (skipped) and `[End]`. Declared port and frequency counts are checked
 /// against the data. `[Matrix Format] Lower/Upper` and per-port differing
 /// reference impedances return an error instead of guessing.
@@ -88,6 +91,7 @@ pub fn parse_touchstone(
   let mut in_information = false
   let mut in_noise_data = false
   let tokens : Array[Token] = []
+  let noise_tokens : Array[Token] = []
   let lines = Array::from_iter(text.split("\n"))
   for line_index, raw_line in lines {
     let line_no = line_index + 1
@@ -121,6 +125,9 @@ pub fn parse_touchstone(
       continue
     }
     if in_noise_data {
+      for token in split_whitespace(line) {
+        noise_tokens.push({ text: token, line: line_no, })
+      }
       continue
     }
     if line.has_prefix("#") {
@@ -142,7 +149,7 @@ pub fn parse_touchstone(
       tokens.push({ text: token, line: line_no, })
     }
   }
-  build_network(tokens, ports, options)
+  build_network(tokens, noise_tokens, ports, options)
 }
 
 ///|
@@ -307,7 +314,10 @@ fn parse_keyword_line(
         Err(message) => return Err(message)
       }
       match parse_count(rest) {
-        Some(_) => Ok(Header)
+        Some(count) => {
+          options.expected_noise_frequencies = count
+          Ok(Header)
+        }
         None =>
           Err(
             "line \{line_no}: invalid [Number of Noise Frequencies] value '\{rest}'",
@@ -507,6 +517,7 @@ fn parse_option_line(
 /// is why tokenization happens before record assembly.
 fn build_network(
   tokens : Array[Token],
+  noise_tokens : Array[Token],
   ports : Int32,
   options : ParseOptions,
 ) -> Result[Network, String] {
@@ -574,7 +585,62 @@ fn build_network(
       "[Number of Frequencies] declares \{options.expected_frequencies} frequency points but the data has \{freqs.length()}",
     )
   }
-  Ok({ ports, z0: options.z0, kind: options.kind, freqs, matrices, })
+  let noise = match build_noise(noise_tokens, options) {
+    Ok(v) => v
+    Err(message) => return Err(message)
+  }
+  Ok({ ports, z0: options.z0, kind: options.kind, freqs, matrices, noise, })
+}
+
+///|
+/// Turn the `[Noise Data]` token stream into noise-parameter rows.
+/// Each row is five numbers: frequency, minimum noise figure in dB,
+/// magnitude and angle (degrees) of the optimum source reflection
+/// coefficient, and the equivalent noise resistance normalized to the
+/// reference impedance.
+fn build_noise(
+  tokens : Array[Token],
+  options : ParseOptions,
+) -> Result[Array[NoiseParams], String] {
+  if tokens.length() % 5 != 0 {
+    let record_start = tokens.length() - tokens.length() % 5
+    return Err(
+      "line \{tokens[record_start].line}: incomplete noise record: expected 5 numbers per noise frequency point, but the section ends after \{tokens.length() % 5}",
+    )
+  }
+  let noise : Array[NoiseParams] = []
+  let mut index = 0
+  while index < tokens.length() {
+    let values : Array[Double] = []
+    for offset in 0..<5 {
+      let token = tokens[index + offset]
+      match parse_number(token.text) {
+        Some(value) => values.push(value)
+        None =>
+          return Err("line \{token.line}: invalid noise value '\{token.text}'")
+      }
+    }
+    let freq = values[0] * options.freq_scale
+    if freq < 0.0 || !freq.is_finite() {
+      return Err(
+        "line \{tokens[index].line}: noise frequency must be finite and non-negative, got '\{tokens[index].text}'",
+      )
+    }
+    noise.push({
+      freq,
+      nf_min_db: values[1],
+      gamma_opt: Complex::from_polar_deg(values[2], values[3]),
+      rn_normalized: values[4],
+    })
+    index += 5
+  }
+  if options.expected_noise_frequencies >= 0 &&
+    noise.length() != options.expected_noise_frequencies {
+    return Err(
+      "[Number of Noise Frequencies] declares \{options.expected_noise_frequencies} noise frequency points but the data has \{noise.length()}",
+    )
+  }
+  Ok(noise)
 }
 
 ///|

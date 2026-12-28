@@ -95,6 +95,7 @@ pub(all) struct Network {
   kind : ParamKind
   freqs : Array[Double]
   matrices : Array[Array[Array[Complex]]]
+  noise : Array[NoiseParams]
 }
 pub fn Network::cascade(Self, Self) -> Result[Self, String]
 pub fn Network::deembed_left(Self, Self) -> Result[Self, String]
@@ -125,6 +126,14 @@ pub fn Network::to_touchstone(Self, format? : DataFormat, unit? : FreqUnit) -> S
 pub fn Network::to_y(Self) -> Result[Self, String]
 pub fn Network::to_z(Self) -> Result[Self, String]
 pub fn Network::vswr_at(Self, Int32) -> Result[Double, String]
+
+#derive(@debug.Debug)
+pub(all) struct NoiseParams {
+  freq : Double
+  nf_min_db : Double
+  gamma_opt : Complex
+  rn_normalized : Double
+}
 
 #derive(Eq, @debug.Debug)
 pub(all) enum ParamKind {

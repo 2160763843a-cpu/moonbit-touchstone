@@ -28,7 +28,7 @@ Touchstone 2.0 关键字行（1/2 端口）：`[Version]`、`[Number of Ports]`�
 `[Number of Frequencies]`、`[Number of Noise Frequencies]`、`[Reference]`
 （每端口一个实数阻抗，或实部/虚部对；各端口须为同一正实数，覆盖选项行的
 `R` 值）、`[Matrix Format] Full`、`[Two-Port Data Order]`（`21_12` / `12_21`）、
-`[Network Data]`、`[Noise Data]`（跳过）、`[Begin Information]` /
+`[Network Data]`、`[Noise Data]`（解析为 `Network.noise`：频率、最小噪声系数 dB、最优源反射系数、归一化等效噪声电阻）、`[Begin Information]` /
 `[End Information]`（跳过）、`[End]`。声明的端口数与频点数会与实际数据核对，
 不一致返回带行号的错误；`[Matrix Format] Lower/Upper` 与各端口不同的参考
 阻抗暂不支持，返回明确错误。

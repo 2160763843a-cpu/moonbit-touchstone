@@ -22,6 +22,24 @@ pub fn ParamKind::name(self : ParamKind) -> String {
 }
 
 ///|
+/// One row of Touchstone noise parameters for a 2-port device, as found
+/// in a Touchstone 2.0 `[Noise Data]` section.
+///
+/// - `freq`: frequency in Hz.
+/// - `nf_min_db`: minimum noise figure in dB.
+/// - `gamma_opt`: optimum source reflection coefficient (magnitude and
+///   angle in the file, stored here as a complex value).
+/// - `rn_normalized`: equivalent noise resistance normalized to the
+///   reference impedance (`Rn / z0`), as stored in the file.
+#derive(Debug)
+pub(all) struct NoiseParams {
+  freq : Double
+  nf_min_db : Double
+  gamma_opt : Complex
+  rn_normalized : Double
+}
+
+///|
 /// A frequency-swept network-parameter dataset, as parsed from a
 /// Touchstone file.
 ///
@@ -33,6 +51,10 @@ pub fn ParamKind::name(self : ParamKind) -> String {
 ///   so `matrices[i][row][col]` is the parameter at `freqs[i]` for the
 ///   response at port `row + 1` due to excitation at port `col + 1`.
 ///   For a 2-port S matrix this is `[[S11, S12], [S21, S22]]`.
+/// - `noise`: noise parameters from a Touchstone 2.0 `[Noise Data]`
+///   section, empty when the file has none. Operations that change the
+///   reference impedance or parameter kind drop it, since the stored
+///   values are tied to the original `z0`.
 #derive(Debug)
 pub(all) struct Network {
   ports : Int32
@@ -40,6 +62,7 @@ pub(all) struct Network {
   kind : ParamKind
   freqs : Array[Double]
   matrices : Array[Array[Array[Complex]]]
+  noise : Array[NoiseParams]
 }
 
 ///|

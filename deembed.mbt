@@ -94,5 +94,12 @@ fn Network::deembed(
       Err(m) => return Err("de-embed failed at point \{i}: \{m}")
     }
   }
-  Ok({ ports: 2, z0: total.z0, kind: S, freqs: total.freqs, matrices, })
+  Ok({
+    ports: 2,
+    z0: total.z0,
+    kind: S,
+    freqs: total.freqs,
+    matrices,
+    noise: [],
+  })
 }

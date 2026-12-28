@@ -20,7 +20,7 @@ pub fn Network::to_kind(
         )
     }
   }
-  Ok({ ..self, kind, matrices, })
+  Ok({ ..self, kind, matrices, noise: [], })
 }
 
 ///|
@@ -208,7 +208,7 @@ pub fn Network::cascade(
       Err(m) => return Err("cascade failed at point \{i}: \{m}")
     }
   }
-  Ok({ ports: 2, z0: left.z0, kind: S, freqs: left.freqs, matrices, })
+  Ok({ ports: 2, z0: left.z0, kind: S, freqs: left.freqs, matrices, noise: [], })
 }
 
 ///|
@@ -253,7 +253,7 @@ pub fn Network::renormalize(
     }
     matrices.push(converted)
   }
-  Ok({ ..s_network, z0: new_z0, matrices, })
+  Ok({ ..s_network, z0: new_z0, matrices, noise: [], })
 }
 
 // ---------------------------------------------------------------------------

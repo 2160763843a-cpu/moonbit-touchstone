@@ -274,6 +274,16 @@ test "Touchstone 2.0 keyword header, reference and sections" {
   let network = unwrap_network(@moonbit-touchstone.parse_s2p(text))
   assert_eq(network.point_count(), 1)
   assert_eq(network.z0, 75.0)
+  // The [Noise Data] row is parsed, not skipped.
+  assert_eq(network.noise.length(), 1)
+  assert_eq(network.noise[0].freq, 1.0e9)
+  assert_eq(network.noise[0].nf_min_db, 2.0)
+  assert_complex_close(
+    network.noise[0].gamma_opt,
+    c(0.5 * 0.9999984769132877, 0.5 * 0.0017453283658983088),
+    1.0e-12,
+  )
+  assert_eq(network.noise[0].rn_normalized, 50.0)
   // Default 21_12 order: S21 = 0.9, S12 = 0.8.
   assert_complex_close(network.param_at(0, 1, 0).unwrap(), c(0.9, 0.0), 1.0e-12)
   assert_complex_close(network.param_at(0, 0, 1).unwrap(), c(0.8, 0.0), 1.0e-12)
@@ -1016,4 +1026,17 @@ test "stability: amplifier-like and unstable devices" {
   )
   assert_true(load.stability_at(0) is Err(_))
   assert_true(amplifier.stability_at(9) is Err(_))
+}
+
+///|
+test "noise data count mismatch and incomplete rows are errors" {
+  let mismatch = "[Version] 2.0\n# GHz S RI R 50\n[Number of Ports] 2\n[Number of Noise Frequencies] 2\n[Network Data]\n1.0 0 0 1 0 0 0 0 0\n[Noise Data]\n1.0 1.5 0.3 45 0.4\n[End]\n"
+  assert_true(@moonbit-touchstone.parse_s2p(mismatch) is Err(_))
+  let incomplete = "[Version] 2.0\n# GHz S RI R 50\n[Number of Ports] 2\n[Network Data]\n1.0 0 0 1 0 0 0 0 0\n[Noise Data]\n1.0 1.5 0.3\n[End]\n"
+  assert_true(@moonbit-touchstone.parse_s2p(incomplete) is Err(_))
+  // Files without a noise section simply have an empty noise array.
+  let plain = unwrap_network(
+    @moonbit-touchstone.parse_s2p("# GHz S RI R 50\n1.0 0 0 1 0 0 0 0 0\n"),
+  )
+  assert_eq(plain.noise.length(), 0)
 }

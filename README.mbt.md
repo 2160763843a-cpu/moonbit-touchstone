@@ -19,7 +19,7 @@ MoonBit 生态此前没有现成的 Touchstone 解析与分析库，本项目填
   `[Number of Ports]`、`[Number of Frequencies]`、`[Reference]`
   （覆盖选项行 `R` 值）、`[Matrix Format] Full`、
   `[Two-Port Data Order]`（`21_12` / `12_21`）、`[Network Data]`、
-  `[Noise Data]` 与信息段跳过、`[End]`，声明的端口数与频点数
+  `[Noise Data]`（解析为噪声参数）、信息段跳过、`[End]`，声明的端口数与频点数
   会与数据核对。解析错误返回带行号的 `Err`，不 panic。
 - **复数类型** `Complex`：四则运算运算符重载、模、相角、极坐标构造。
 - **数据模型** `Network { ports, z0, kind, freqs, matrices }`，
@@ -116,7 +116,7 @@ moon test --deny-warn
 测试 fixture 全部采用解析解已知的网络（串联电阻、L 型网络、理想直通、
 理想延迟线、纯电阻负载），覆盖三种数据格式、单位换算、续行、错误行号、
 转换往返一致性（误差 < 1e-9）、级联、重归一化、写出往返、插值、
-去嵌入、稳定性因子、阻抗已知值与 Touchstone 2.0 关键字行。
+去嵌入、稳定性因子、阻抗已知值、Touchstone 2.0 关键字行与噪声参数。
 GitHub Actions 在 Ubuntu / macOS /
 Windows 三平台跑 `moon check --deny-warn`、格式检查与全目标测试。
 
