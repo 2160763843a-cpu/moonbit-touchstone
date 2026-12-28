@@ -20,11 +20,26 @@ priv struct ParseOptions {
   mut kind : ParamKind
   mut format : DataFormat
   mut z0 : Double
+  // Touchstone 2.0: `[Reference]` overrides the option line's `R` value.
+  mut reference_locked : Bool
+  // Touchstone 2.0 `[Two-Port Data Order]`: false = `21_12` (the 1.0
+  // order 11 21 12 22), true = `12_21` (11 12 21 22).
+  mut two_port_order_12_21 : Bool
+  // Touchstone 2.0 `[Number of Frequencies]`, -1 when not declared.
+  mut expected_frequencies : Int32
 }
 
 ///|
 fn default_options() -> ParseOptions {
-  { freq_scale: 1.0e9, kind: S, format: MA, z0: 50.0, }
+  {
+    freq_scale: 1.0e9,
+    kind: S,
+    format: MA,
+    z0: 50.0,
+    reference_locked: false,
+    two_port_order_12_21: false,
+    expected_frequencies: -1,
+  }
 }
 
 ///|
@@ -36,7 +51,7 @@ priv struct Token {
 }
 
 ///|
-/// Parse Touchstone 1.0 text for a network with `ports` ports (1 or 2).
+/// Parse Touchstone text for a network with `ports` ports (1 or 2).
 ///
 /// Handles the option line (`# unit parameter format R impedance`, with
 /// units Hz/kHz/MHz/GHz, parameters S/Y/Z and formats RI/MA/DB), `!`
@@ -44,6 +59,17 @@ priv struct Token {
 /// Frequencies are converted to Hz. For 2-port files the value order is
 /// `11 21 12 22` as required by the specification; the returned matrices
 /// are row-major `[[P11, P12], [P21, P22]]`.
+///
+/// Touchstone 2.0 keyword lines are supported for 1/2-port files:
+/// `[Version]`, `[Number of Ports]`, `[Number of Frequencies]`,
+/// `[Number of Noise Frequencies]`, `[Reference]` (one real impedance per
+/// port, or real/imaginary pairs; all ports must share one real value,
+/// since `Network` carries a single `z0`), `[Matrix Format] Full`,
+/// `[Two-Port Data Order]` (`21_12` or `12_21`), `[Network Data]`,
+/// `[Noise Data]` (skipped), `[Begin Information]` / `[End Information]`
+/// (skipped) and `[End]`. Declared port and frequency counts are checked
+/// against the data. `[Matrix Format] Lower/Upper` and per-port differing
+/// reference impedances return an error instead of guessing.
 ///
 /// Returns `Err` with a message containing the 1-based line number for
 /// malformed input; never panics on bad data.
@@ -59,6 +85,8 @@ pub fn parse_touchstone(
   let options = default_options()
   let mut seen_option_line = false
   let mut seen_data = false
+  let mut in_information = false
+  let mut in_noise_data = false
   let tokens : Array[Token] = []
   let lines = Array::from_iter(text.split("\n"))
   for line_index, raw_line in lines {
@@ -70,6 +98,29 @@ pub fn parse_touchstone(
     }
     let line = without_comment.trim().to_owned()
     if line.length() == 0 {
+      continue
+    }
+    if in_information {
+      if line.to_upper().has_prefix("[END INFORMATION]") {
+        in_information = false
+      }
+      continue
+    }
+    if line.has_prefix("[") {
+      match parse_keyword_line(line, line_no, ports, seen_data, options) {
+        Ok(action) =>
+          match action {
+            EndFile => break
+            BeginInformation => in_information = true
+            NoiseData => in_noise_data = true
+            NetworkData => in_noise_data = false
+            Header => ()
+          }
+        Err(message) => return Err(message)
+      }
+      continue
+    }
+    if in_noise_data {
       continue
     }
     if line.has_prefix("#") {
@@ -85,11 +136,6 @@ pub fn parse_touchstone(
         Err(message) => return Err(message)
       }
       continue
-    }
-    if line.has_prefix("[") {
-      return Err(
-        "line \{line_no}: Touchstone 2.0 keyword lines ([...]) are not supported in v0.1.0",
-      )
     }
     seen_data = true
     for token in split_whitespace(line) {
@@ -112,14 +158,16 @@ pub fn parse_s2p(text : String) -> Result[Network, String] {
 }
 
 ///|
-/// Parse Touchstone text, inferring the port count from the first data
-/// record: 3 numbers means 1-port, 9 numbers means 2-port. Prefer
+/// Parse Touchstone text, inferring the port count from a Touchstone 2.0
+/// `[Number of Ports]` declaration when present, otherwise from the first
+/// data record: 3 numbers means 1-port, 9 numbers means 2-port. Prefer
 /// `parse_s1p` / `parse_s2p` when the file extension is known, because a
 /// first record split across lines can make inference ambiguous.
 pub fn parse_touchstone_auto(text : String) -> Result[Network, String] {
-  // Count numeric tokens on the first data line.
+  // Count numeric tokens on the first data line, skipping header lines.
   let lines = Array::from_iter(text.split("\n"))
   let mut first_data_tokens = 0
+  let mut in_information = false
   for raw_line in lines {
     let without_comment = match raw_line.split_once("!") {
       Some((before, _)) => before
@@ -127,6 +175,30 @@ pub fn parse_touchstone_auto(text : String) -> Result[Network, String] {
     }
     let line = without_comment.trim().to_owned()
     if line.length() == 0 || line.has_prefix("#") {
+      continue
+    }
+    if in_information {
+      if line.to_upper().has_prefix("[END INFORMATION]") {
+        in_information = false
+      }
+      continue
+    }
+    if line.has_prefix("[") {
+      let upper = line.to_upper()
+      if upper.has_prefix("[BEGIN INFORMATION]") {
+        in_information = true
+        continue
+      }
+      if upper.has_prefix("[NUMBER OF PORTS]") {
+        let rest = match line.find("]") {
+          Some(close) => line[close + 1:].trim().to_owned()
+          None => ""
+        }
+        match parse_count(rest) {
+          Some(declared) => return parse_touchstone(text, declared)
+          None => ()
+        }
+      }
       continue
     }
     first_data_tokens = split_whitespace(line).length()
@@ -141,6 +213,216 @@ pub fn parse_touchstone_auto(text : String) -> Result[Network, String] {
       "cannot infer port count: first data line has \{first_data_tokens} values, expected 3 (.s1p) or 9 (.s2p); use parse_s1p/parse_s2p",
     )
   }
+}
+
+///|
+/// What a Touchstone 2.0 keyword line asks the line loop to do next.
+priv enum KeywordAction {
+  Header // declaration consumed, keep reading the header
+  NetworkData // following lines are network data
+  NoiseData // following lines are noise data, skipped
+  BeginInformation // following lines are free text, skipped
+  EndFile // `[End]`: stop reading
+}
+
+///|
+/// Parse one Touchstone 2.0 keyword line (`[Version] 2.0`, `[Reference]
+/// 50 50`, ...) into `options`, checking declarations against `ports` and
+/// whether data has already started.
+fn parse_keyword_line(
+  line : String,
+  line_no : Int32,
+  ports : Int32,
+  seen_data : Bool,
+  options : ParseOptions,
+) -> Result[KeywordAction, String] {
+  let close = match line.find("]") {
+    Some(index) => index
+    None =>
+      return Err("line \{line_no}: keyword line is missing its closing ']'")
+  }
+  let keyword = line[1:close].trim().to_upper().to_owned()
+  let rest = line[close + 1:].trim().to_owned()
+  let header_only = () => {
+    if seen_data {
+      Err("line \{line_no}: [\{keyword}] must appear before any data")
+    } else {
+      Ok(())
+    }
+  }
+  match keyword {
+    "END" => Ok(EndFile)
+    "BEGIN INFORMATION" => Ok(BeginInformation)
+    "END INFORMATION" =>
+      Err("line \{line_no}: [End Information] without [Begin Information]")
+    "NETWORK DATA" => Ok(NetworkData)
+    "NOISE DATA" => Ok(NoiseData)
+    "VERSION" => {
+      match header_only() {
+        Ok(_) => ()
+        Err(message) => return Err(message)
+      }
+      match parse_number(rest) {
+        Some(version) if version == 2.0 => Ok(Header)
+        _ =>
+          Err(
+            "line \{line_no}: unsupported Touchstone version '\{rest}' (only [Version] 2.0 keyword files are supported)",
+          )
+      }
+    }
+    "NUMBER OF PORTS" => {
+      match header_only() {
+        Ok(_) => ()
+        Err(message) => return Err(message)
+      }
+      match parse_count(rest) {
+        Some(declared) if declared == ports => Ok(Header)
+        Some(declared) =>
+          Err(
+            "line \{line_no}: file declares [Number of Ports] \{declared} but was parsed as \{ports}-port",
+          )
+        None =>
+          Err("line \{line_no}: invalid [Number of Ports] value '\{rest}'")
+      }
+    }
+    "NUMBER OF FREQUENCIES" => {
+      match header_only() {
+        Ok(_) => ()
+        Err(message) => return Err(message)
+      }
+      match parse_count(rest) {
+        Some(count) => {
+          options.expected_frequencies = count
+          Ok(Header)
+        }
+        None =>
+          Err(
+            "line \{line_no}: invalid [Number of Frequencies] value '\{rest}'",
+          )
+      }
+    }
+    "NUMBER OF NOISE FREQUENCIES" => {
+      match header_only() {
+        Ok(_) => ()
+        Err(message) => return Err(message)
+      }
+      match parse_count(rest) {
+        Some(_) => Ok(Header)
+        None =>
+          Err(
+            "line \{line_no}: invalid [Number of Noise Frequencies] value '\{rest}'",
+          )
+      }
+    }
+    "REFERENCE" => {
+      match header_only() {
+        Ok(_) => ()
+        Err(message) => return Err(message)
+      }
+      match parse_reference(rest, line_no, ports) {
+        Ok(z0) => {
+          options.z0 = z0
+          options.reference_locked = true
+          Ok(Header)
+        }
+        Err(message) => Err(message)
+      }
+    }
+    "MATRIX FORMAT" => {
+      match header_only() {
+        Ok(_) => ()
+        Err(message) => return Err(message)
+      }
+      if rest.to_upper() == "FULL" {
+        Ok(Header)
+      } else {
+        Err(
+          "line \{line_no}: [Matrix Format] \{rest} is not supported yet (only Full)",
+        )
+      }
+    }
+    "TWO-PORT DATA ORDER" => {
+      match header_only() {
+        Ok(_) => ()
+        Err(message) => return Err(message)
+      }
+      if rest == "21_12" {
+        options.two_port_order_12_21 = false
+        Ok(Header)
+      } else if rest == "12_21" {
+        options.two_port_order_12_21 = true
+        Ok(Header)
+      } else {
+        Err(
+          "line \{line_no}: invalid [Two-Port Data Order] '\{rest}' (expected 21_12 or 12_21)",
+        )
+      }
+    }
+    _ => Err("line \{line_no}: unsupported Touchstone 2.0 keyword [\{keyword}]")
+  }
+}
+
+///|
+/// Parse a non-negative integer count from a keyword value.
+fn parse_count(text : String) -> Int32? {
+  match parse_number(text) {
+    Some(value) if value >= 0.0 &&
+      value == value.trunc() &&
+      value < 2147483647.0 => Some(value.to_int())
+    _ => None
+  }
+}
+
+///|
+/// Parse `[Reference]` values: either one real impedance per port, or a
+/// real/imaginary pair per port. `Network` carries a single real `z0`, so
+/// every port must declare the same positive real value.
+fn parse_reference(
+  rest : String,
+  line_no : Int32,
+  ports : Int32,
+) -> Result[Double, String] {
+  let parts = split_whitespace(rest)
+  let values : Array[Double] = []
+  for part in parts {
+    match parse_number(part) {
+      Some(value) => values.push(value)
+      None =>
+        return Err("line \{line_no}: invalid [Reference] impedance '\{part}'")
+    }
+  }
+  let reals : Array[Double] = []
+  if values.length() == ports {
+    for value in values {
+      reals.push(value)
+    }
+  } else if values.length() == 2 * ports {
+    for port in 0..<ports {
+      if values[2 * port + 1] != 0.0 {
+        return Err(
+          "line \{line_no}: complex [Reference] impedances are not supported (port \{port + 1} has imaginary part \{values[2 * port + 1]})",
+        )
+      }
+      reals.push(values[2 * port])
+    }
+  } else {
+    return Err(
+      "line \{line_no}: [Reference] has \{values.length()} values, expected \{ports} (one per port) or \{2 * ports} (real/imaginary pairs)",
+    )
+  }
+  for value in reals {
+    if value <= 0.0 {
+      return Err(
+        "line \{line_no}: [Reference] impedance must be positive, got \{value}",
+      )
+    }
+    if value != reals[0] {
+      return Err(
+        "line \{line_no}: per-port [Reference] impedances differ (\{reals[0]} vs \{value}); a single shared reference impedance is supported",
+      )
+    }
+  }
+  Ok(reals[0])
 }
 
 ///|
@@ -172,7 +454,8 @@ fn parse_option_line(
             return Err(
               "line \{line_no}: reference impedance must be positive, got '\{parts[index]}'",
             )
-          } else {
+          } else if !options.reference_locked {
+            // A Touchstone 2.0 [Reference] line overrides `R <impedance>`.
             options.z0 = value
           }
         None =>
@@ -273,6 +556,10 @@ fn build_network(
     }
     let matrix = if ports == 1 {
       [[pairs[0]]]
+    } else if options.two_port_order_12_21 {
+      // Touchstone 2.0 [Two-Port Data Order] 12_21: file order is
+      // already row-major 11, 12, 21, 22.
+      [[pairs[0], pairs[1]], [pairs[2], pairs[3]]]
     } else {
       // File order 11, 21, 12, 22 -> row-major [[11, 12], [21, 22]].
       [[pairs[0], pairs[2]], [pairs[1], pairs[3]]]
@@ -280,6 +567,12 @@ fn build_network(
     freqs.push(freq)
     matrices.push(matrix)
     index += values_per_record
+  }
+  if options.expected_frequencies >= 0 &&
+    freqs.length() != options.expected_frequencies {
+    return Err(
+      "[Number of Frequencies] declares \{options.expected_frequencies} frequency points but the data has \{freqs.length()}",
+    )
   }
   Ok({ ports, z0: options.z0, kind: options.kind, freqs, matrices, })
 }

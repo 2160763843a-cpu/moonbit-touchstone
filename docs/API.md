@@ -16,13 +16,22 @@
 
 ## 解析（parse.mbt）
 
-- `parse_s1p(text)` / `parse_s2p(text)`：按端口数解析 Touchstone 1.0 文本。
+- `parse_s1p(text)` / `parse_s2p(text)`：按端口数解析 Touchstone 文本。
 - `parse_touchstone(text, ports)`：通用入口，`ports` 为 1 或 2。
-- `parse_touchstone_auto(text)`：按首行数据个数推断端口数。
+- `parse_touchstone_auto(text)`：优先按 Touchstone 2.0 的
+  `[Number of Ports]` 推断端口数，否则按首行数据个数推断。
 
 支持选项行 `# 单位 参数 格式 R 阻抗`（缺省 GHz/S/MA/50Ω，大小写不敏感）、
 `!` 注释、跨行续行、Fortran `D` 指数；2 端口按规范 `11 21 12 22` 顺序读入。
-Touchstone 2.0 关键字行（`[...]`）目前返回明确错误。
+
+Touchstone 2.0 关键字行（1/2 端口）：`[Version]`、`[Number of Ports]`、
+`[Number of Frequencies]`、`[Number of Noise Frequencies]`、`[Reference]`
+（每端口一个实数阻抗，或实部/虚部对；各端口须为同一正实数，覆盖选项行的
+`R` 值）、`[Matrix Format] Full`、`[Two-Port Data Order]`（`21_12` / `12_21`）、
+`[Network Data]`、`[Noise Data]`（跳过）、`[Begin Information]` /
+`[End Information]`（跳过）、`[End]`。声明的端口数与频点数会与实际数据核对，
+不一致返回带行号的错误；`[Matrix Format] Lower/Upper` 与各端口不同的参考
+阻抗暂不支持，返回明确错误。
 
 ## 写出（write.mbt）
 

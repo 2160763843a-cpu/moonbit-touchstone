@@ -221,10 +221,12 @@ test "parse errors carry line numbers" {
     Ok(_) => fail("expected parse error")
     Err(message) => assert_true(message.contains("line 1"), msg=message)
   }
-  let keyword = @moonbit-touchstone.parse_s1p("[Version] 2.0\n1.0 0 0\n")
-  match keyword {
+  let unknown_keyword = @moonbit-touchstone.parse_s1p(
+    "[Version] 2.0\n[Wavelength] 3\n1.0 0 0\n",
+  )
+  match unknown_keyword {
     Ok(_) => fail("expected parse error")
-    Err(message) => assert_true(message.contains("Touchstone 2.0"), msg=message)
+    Err(message) => assert_true(message.contains("unsupported"), msg=message)
   }
   let empty = @moonbit-touchstone.parse_s1p("! only a comment\n")
   match empty {
@@ -246,6 +248,94 @@ test "parse_touchstone_auto infers port count" {
   match @moonbit-touchstone.parse_touchstone_auto("1.0 0.1 0 0.2\n") {
     Ok(_) => fail("expected inference error")
     Err(_) => ()
+  }
+}
+
+///|
+test "Touchstone 2.0 keyword header, reference and sections" {
+  // [Reference] 75 75 overrides the option line's R 50; the information
+  // and noise sections must not leak into the network data.
+  let text =
+    #|[Version] 2.0
+    #|[Begin Information]
+    #|measured on a VNA, do not parse 1 2 3
+    #|[End Information]
+    #|# GHz S RI R 50
+    #|[Number of Ports] 2
+    #|[Number of Frequencies] 1
+    #|[Number of Noise Frequencies] 1
+    #|[Reference] 75 75
+    #|[Matrix Format] Full
+    #|[Network Data]
+    #|1.0  0.1 0  0.9 0  0.8 0  0.2 0
+    #|[Noise Data]
+    #|1.0  2.0 0.5 0.1 50
+    #|[End]
+  let network = unwrap_network(@moonbit-touchstone.parse_s2p(text))
+  assert_eq(network.point_count(), 1)
+  assert_eq(network.z0, 75.0)
+  // Default 21_12 order: S21 = 0.9, S12 = 0.8.
+  assert_complex_close(network.param_at(0, 1, 0).unwrap(), c(0.9, 0.0), 1.0e-12)
+  assert_complex_close(network.param_at(0, 0, 1).unwrap(), c(0.8, 0.0), 1.0e-12)
+  // parse_touchstone_auto trusts [Number of Ports].
+  let auto = unwrap_network(@moonbit-touchstone.parse_touchstone_auto(text))
+  assert_eq(auto.ports, 2)
+  // Real/imaginary [Reference] pairs with zero imaginary parts work too.
+  let paired = unwrap_network(
+    @moonbit-touchstone.parse_s1p(
+      "[Version] 2.0\n# GHz S RI R 50\n[Number of Ports] 1\n[Reference] 75 0\n[Network Data]\n1.0 0.25 0\n[End]\n",
+    ),
+  )
+  assert_eq(paired.z0, 75.0)
+}
+
+///|
+test "Touchstone 2.0 two-port data order 12_21" {
+  let text =
+    #|[Version] 2.0
+    #|# GHz S RI R 50
+    #|[Number of Ports] 2
+    #|[Two-Port Data Order] 12_21
+    #|[Network Data]
+    #|1.0  0.1 0  0.8 0  0.9 0  0.2 0
+    #|[End]
+  let network = unwrap_network(@moonbit-touchstone.parse_s2p(text))
+  // 12_21 order: the second pair is S12 = 0.8, the third is S21 = 0.9.
+  assert_complex_close(network.param_at(0, 0, 1).unwrap(), c(0.8, 0.0), 1.0e-12)
+  assert_complex_close(network.param_at(0, 1, 0).unwrap(), c(0.9, 0.0), 1.0e-12)
+}
+
+///|
+test "Touchstone 2.0 declaration mismatches are errors" {
+  let wrong_ports = @moonbit-touchstone.parse_s1p(
+    "[Version] 2.0\n[Number of Ports] 2\n1.0 0 0\n",
+  )
+  match wrong_ports {
+    Ok(_) => fail("expected parse error")
+    Err(message) =>
+      assert_true(message.contains("Number of Ports"), msg=message)
+  }
+  let wrong_count = @moonbit-touchstone.parse_s1p(
+    "[Version] 2.0\n[Number of Frequencies] 2\n# GHz S RI R 50\n1.0 0 0\n",
+  )
+  match wrong_count {
+    Ok(_) => fail("expected parse error")
+    Err(message) =>
+      assert_true(message.contains("Number of Frequencies"), msg=message)
+  }
+  let differing_reference = @moonbit-touchstone.parse_s2p(
+    "[Version] 2.0\n[Reference] 50 75\n# GHz S RI R 50\n1.0 0 0 1 0 1 0 0 0\n",
+  )
+  match differing_reference {
+    Ok(_) => fail("expected parse error")
+    Err(message) => assert_true(message.contains("Reference"), msg=message)
+  }
+  let lower = @moonbit-touchstone.parse_s2p(
+    "[Version] 2.0\n[Matrix Format] Lower\n# GHz S RI R 50\n1.0 0 0 1 0 1 0 0 0\n",
+  )
+  match lower {
+    Ok(_) => fail("expected parse error")
+    Err(message) => assert_true(message.contains("Matrix Format"), msg=message)
   }
 }
 

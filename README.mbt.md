@@ -12,10 +12,15 @@ MoonBit 生态此前没有现成的 Touchstone 解析与分析库，本项目填
 
 ## 功能
 
-- **解析** Touchstone 1.0：选项行 `# 单位 参数 格式 R 阻抗`
-  （Hz/kHz/MHz/GHz，S/Y/Z，RI/MA/DB），`!` 注释，跨行续行，
-  频率统一换算为 Hz；2 端口按规范的 `11 21 12 22` 顺序读入。
-  解析错误返回带行号的 `Err`，不 panic。
+- **解析** Touchstone 1.0 与 2.0（1/2 端口）：选项行
+  `# 单位 参数 格式 R 阻抗`（Hz/kHz/MHz/GHz，S/Y/Z，RI/MA/DB），
+  `!` 注释，跨行续行，频率统一换算为 Hz；2 端口按规范的
+  `11 21 12 22` 顺序读入。2.0 关键字行支持 `[Version]`、
+  `[Number of Ports]`、`[Number of Frequencies]`、`[Reference]`
+  （覆盖选项行 `R` 值）、`[Matrix Format] Full`、
+  `[Two-Port Data Order]`（`21_12` / `12_21`）、`[Network Data]`、
+  `[Noise Data]` 与信息段跳过、`[End]`，声明的端口数与频点数
+  会与数据核对。解析错误返回带行号的 `Err`，不 panic。
 - **复数类型** `Complex`：四则运算运算符重载、模、相角、极坐标构造。
 - **数据模型** `Network { ports, z0, kind, freqs, matrices }`，
   按频点取矩阵/单个参数。
@@ -111,13 +116,14 @@ moon test --deny-warn
 测试 fixture 全部采用解析解已知的网络（串联电阻、L 型网络、理想直通、
 理想延迟线、纯电阻负载），覆盖三种数据格式、单位换算、续行、错误行号、
 转换往返一致性（误差 < 1e-9）、级联、重归一化、写出往返、插值、
-去嵌入、稳定性因子与阻抗已知值。GitHub Actions 在 Ubuntu / macOS /
+去嵌入、稳定性因子、阻抗已知值与 Touchstone 2.0 关键字行。
+GitHub Actions 在 Ubuntu / macOS /
 Windows 三平台跑 `moon check --deny-warn`、格式检查与全目标测试。
 
 ## 路线图
 
-- Touchstone 2.0 关键字行（`[Version]`、`[Number of Ports]`、
-  `[Reference]` 多端口参考阻抗等）
+- Touchstone 2.0 `[Matrix Format] Lower/Upper` 与各端口不同的
+  参考阻抗
 - N 端口（`.s3p` 及以上）解析与转换
 - 幅相曲线 SVG 绘图导出
 - 发布到 mooncakes.io
