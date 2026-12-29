@@ -3,7 +3,7 @@
 包名：`2160763843a-cpu/moonbit-touchstone`。所有可能失败的操作返回
 `Result[T, String]`，错误信息说明原因（解析错误含行号，个别整体性错误如
 端口数不支持/无数据记录除外），不 panic。公开矩阵函数要求传入形状正确的
-方阵（1×1 或 2×2）。
+方阵（1×1 / 2×2；混合模式转换要求 4×4）。
 
 ## 数据类型
 
@@ -18,6 +18,7 @@
 | `Stability { k, delta_abs, mu, unconditionally_stable }` | 放大器稳定性指标，见下 |
 | `BandMetric { worst_value_db, worst_freq_hz, passed }` | 频带内单个指标的最差值（RL 为最小值、IL 为最大值）、最差点频率与是否达标 |
 | `BandCheck { passed, points_checked, return_loss, insertion_loss }` | 频带内检查结果；`return_loss` / `insertion_loss` 为未提供阈值时的 `None` |
+| `MixedModeS { sdd, sdc, scd, scc }` | 4 端口单端 S 矩阵的混合模式 2×2 块；端口对 (1,2)/(3,4)，块顺序 `[D1, D2, C1, C2]` |
 
 ## 解析（parse.mbt）
 
@@ -38,11 +39,18 @@ Touchstone 2.0 关键字行（1/2 端口）：`[Version]`、`[Number of Ports]`�
 不一致返回带行号的错误；`[Matrix Format] Lower/Upper` 与各端口不同的参考
 阻抗暂不支持，返回明确错误。
 
-## 写出（write.mbt）
+## 写出（write.mbt / write_v2.mbt）
 
 - `Network::to_touchstone(format~=RI, unit~=GHz)`：序列化回 Touchstone 1.0
   文本，可选 RI/MA/DB 格式与频率单位；与解析器往返一致。
   DB 格式下零模值写为 `-300` dB。
+- `Network::to_touchstone_v2(format~=RI, unit~=GHz)`：写出 Touchstone 2.0
+  文本，包含 `[Version] 2.0`、选项行、`[Number of Ports]`、
+  `[Number of Frequencies]`、`[Number of Noise Frequencies]`、`[Reference]`、
+  `[Matrix Format] Full`、2 端口的 `[Two-Port Data Order] 21_12`、
+  `[Network Data]`、2 端口按 `11 21 12 22` 顺序的数据、可选的 `[Noise Data]`
+  （频率、NFmin dB、|Γopt|、∠Γopt 度、归一化 Rn）和 `[End]`；
+  可被 `parse_s1p` / `parse_s2p` 读回，包括噪声参数。
 
 ## 数据访问（network.mbt）
 
@@ -68,6 +76,19 @@ Touchstone 2.0 关键字行（1/2 端口）：`[Version]`、`[Number of Ports]`�
 - `Network::renormalize(new_z0)`：换参考阻抗，物理网络不变，结果为 S 参数。
   2 端口经 ABCD 实现，`S21 == 0` 的网络会报错；1 端口经 Z 实现，
   理想开路（Γ = 1）会因奇异报错。`cascade`/`deembed` 同样要求非零传输。
+
+## 混合模式 S 参数（mixed_mode.mbt）
+
+- `s_to_mixed_mode(s4)`：将 4 端口单端 S 矩阵（按端口对 1,2 和 3,4）
+  归一化变换为 `MixedModeS`，返回 `sdd`（差模→差模）、`sdc`（共模→差模）、
+  `scd`（差模→共模）、`scc`（共模→共模）四个 2×2 块；
+  变换为 `S_mm = T S T^T`，`T` 为 `(a1-a2)/√2`、`(a1+a2)/√2` 正交矩阵；
+  非 4×4 输入返回错误。
+- `MixedModeS::to_matrix()`：按 `[D1, D2, C1, C2]` 顺序组装 4×4 混合模式矩阵；
+  块形状错误返回错误。
+- `mixed_mode_to_s(mixed)`：逆变换 `S = T^T S_mm T`，返回 4×4 单端 S 矩阵。
+- `Network::mixed_mode_at(index)`：4 端口网络的单个频点转混合模式块；
+  非 4 端口或越界返回错误，非 S 参数先转 S。
 
 ## 去嵌入（deembed.mbt）
 

@@ -24,6 +24,8 @@ pub fn input_impedance(Complex, Double) -> Result[Complex, String]
 
 pub fn insertion_loss_db(Complex) -> Double
 
+pub fn mixed_mode_to_s(MixedModeS) -> Result[Array[Array[Complex]], String]
+
 pub fn normalized_impedance(Complex, Double) -> Complex
 
 pub fn parse_s1p(String) -> Result[Network, String]
@@ -45,6 +47,8 @@ pub fn s_to_abcd(Array[Array[Complex]], Double) -> Result[Array[Array[Complex]],
 pub fn s_to_g(Array[Array[Complex]], Double) -> Result[Array[Array[Complex]], String]
 
 pub fn s_to_h(Array[Array[Complex]], Double) -> Result[Array[Array[Complex]], String]
+
+pub fn s_to_mixed_mode(Array[Array[Complex]]) -> Result[MixedModeS, String]
 
 pub fn stability(Array[Array[Complex]]) -> Result[Stability, String]
 
@@ -112,6 +116,15 @@ pub fn FreqUnit::name(Self) -> String
 pub fn FreqUnit::scale(Self) -> Double
 
 #derive(@debug.Debug)
+pub(all) struct MixedModeS {
+  sdd : Array[Array[Complex]]
+  sdc : Array[Array[Complex]]
+  scd : Array[Array[Complex]]
+  scc : Array[Array[Complex]]
+}
+pub fn MixedModeS::to_matrix(Self) -> Result[Array[Array[Complex]], String]
+
+#derive(@debug.Debug)
 pub(all) struct Network {
   ports : Int32
   z0 : Double
@@ -133,6 +146,7 @@ pub fn Network::input_impedance_at(Self, Int32, port? : Int32) -> Result[Complex
 pub fn Network::insertion_loss_at(Self, Int32) -> Result[Double, String]
 pub fn Network::interpolate_at(Self, Double) -> Result[Array[Array[Complex]], String]
 pub fn Network::matrix_at(Self, Int32) -> Array[Array[Complex]]?
+pub fn Network::mixed_mode_at(Self, Int32) -> Result[MixedModeS, String]
 pub fn Network::param_at(Self, Int32, Int32, Int32) -> Complex?
 pub fn Network::param_interpolated_at(Self, Double, Int32, Int32) -> Result[Complex, String]
 pub fn Network::point_count(Self) -> Int32
@@ -150,6 +164,7 @@ pub fn Network::to_json(Self) -> String
 pub fn Network::to_kind(Self, ParamKind) -> Result[Self, String]
 pub fn Network::to_s(Self) -> Result[Self, String]
 pub fn Network::to_touchstone(Self, format? : DataFormat, unit? : FreqUnit) -> String
+pub fn Network::to_touchstone_v2(Self, format? : DataFormat, unit? : FreqUnit) -> String
 pub fn Network::to_y(Self) -> Result[Self, String]
 pub fn Network::to_z(Self) -> Result[Self, String]
 pub fn Network::vswr_at(Self, Int32) -> Result[Double, String]

@@ -27,8 +27,13 @@ MoonBit 生态此前没有现成的 Touchstone 解析与分析库，本项目填
 - **参数转换**：S↔Z、S↔Y（含矩阵求逆，奇异矩阵返回错误）、
   2 端口 S↔H/G（混合参数/逆混合参数）、2 端口 S↔ABCD、
   两个 2 端口网络级联、参考阻抗重归一化。
-- **写出**：`Network::to_touchstone` 序列化回 `.s1p`/`.s2p` 文本，
-  可选 RI/MA/DB 格式与频率单位，与解析器往返一致。
+- **混合模式 S**：4 端口单端 S 矩阵 ↔ 混合模式 S 块
+  （`Sdd` / `Sdc` / `Scd` / `Scc`，差分/共模归一化变换与逆变换，含
+  `Network::mixed_mode_at(index)`）。
+- **写出**：`Network::to_touchstone` 序列化回 Touchstone 1.0 文本，
+  可选 RI/MA/DB 格式与频率单位，与解析器往返一致；
+  `Network::to_touchstone_v2` 写出 Touchstone 2.0 关键字头、`[Network Data]`、
+  `[Noise Data]` 与 `[End]`，数据与噪声参数可被解析器读回。
 - **插值**：`interpolate_at` / `resample` 复数域线性插值，
   对齐不同扫频数据；越界报错不外推。
 - **组合与去嵌入**：级联之外，`deembed_left` / `deembed_right`
@@ -50,6 +55,8 @@ MoonBit 生态此前没有现成的 Touchstone 解析与分析库，本项目填
 moon run cmd/main
 moon run cmd/main -- examples/series-resistor.s2p
 moon run cmd/main -- examples/load-100ohm.s1p
+moon run cmd/main -- examples/measured-amplifier.s2p
+moon run cmd/main -- examples/measured-antenna.s1p
 ```
 
 作为库引用（已发布到 [mooncakes](https://mooncakes.io/docs/2160763843a-cpu/moonbit-touchstone)）：
@@ -97,6 +104,64 @@ test "quick start: parse and measure insertion loss" {
 }
 ```
 
+## 实测风格示例
+
+`examples/` 除了解析解已知的 `series-resistor.s2p` / `load-100ohm.s1p`，还提供两份
+按真实 VNA 扫频数据风格组织的合成演示文件：
+
+- `examples/measured-amplifier.s2p`：Touchstone 2.0、`# GHz S MA R 50`，8 个频点，
+  带完整 `[Network Data]` 与 `[Noise Data]`（NFmin、Γopt、Rn），可直接演示 2.0
+  解析、噪声参数读取、summary / CSV / Smith 导出，以及 `to_touchstone_v2` 往返。
+- `examples/measured-antenna.s1p`：1 端口天线阻抗扫频（11 个频点），演示
+  1 端口指标与 Smith 圆图轨迹导出。
+
+```bash
+moon run cmd/main -- examples/measured-amplifier.s2p
+moon run cmd/main -- examples/measured-antenna.s1p
+```
+
+也可以直接用库 API 验证新功能（混合模式 S 与 Touchstone 2.0 写出）：
+
+```mbt check
+///|
+test "v0.6 demo: mixed-mode S and Touchstone 2.0 round trip" {
+  let c = @moonbit-touchstone.Complex::new
+  let z = c(0.0, 0.0)
+  let o = c(1.0, 0.0)
+  // 4 端口单端 S 矩阵仅 S31 = 1：四个混合模式块都在 [1][0] 得到 1/2。
+  let s = [[z, z, z, z], [z, z, z, z], [o, z, z, z], [z, z, z, z]]
+  let mixed = match @moonbit-touchstone.s_to_mixed_mode(s) {
+    Ok(v) => v
+    Err(message) => fail(message)
+  }
+  assert_true(mixed.sdd[1][0].is_close(c(0.5, 0.0)))
+  assert_true(mixed.sdc[1][0].is_close(c(0.5, 0.0)))
+  let text =
+    #|[Version] 2.0
+    #|# GHz S RI R 50
+    #|[Number of Ports] 2
+    #|[Number of Frequencies] 1
+    #|[Number of Noise Frequencies] 1
+    #|[Reference] 50 50
+    #|[Network Data]
+    #|1.0  0.1 0  0.8 0  0.8 0  0.1 0
+    #|[Noise Data]
+    #|1.0  1.5 0.3 45 0.2
+    #|[End]
+  let network = match @moonbit-touchstone.parse_s2p(text) {
+    Ok(n) => n
+    Err(message) => fail(message)
+  }
+  let v2 = network.to_touchstone_v2()
+  assert_true(v2.contains("[Noise Data]"))
+  let back = match @moonbit-touchstone.parse_s2p(v2) {
+    Ok(n) => n
+    Err(message) => fail(message)
+  }
+  assert_eq(back.noise.length(), 1)
+}
+```
+
 ## API 概览
 
 | 类别 | 接口 |
@@ -104,7 +169,8 @@ test "quick start: parse and measure insertion loss" {
 | 解析 | `parse_s1p(text)`、`parse_s2p(text)`、`parse_touchstone(text, ports)`、`parse_touchstone_auto(text)`，均返回 `Result[Network, String]` |
 | 数据 | `Network::point_count / freq_at / matrix_at / param_at / freq_min / freq_max` |
 | 转换 | `Network::to_s / to_y / to_z / to_h / to_g / to_kind`、`convert_matrix`、`s_to_abcd`、`abcd_to_s`、`s_to_h / h_to_s / s_to_g / g_to_s` |
-| 写出 | `Network::to_touchstone(format~, unit~)`、`FreqUnit` |
+| 混合模式 | `s_to_mixed_mode`、`mixed_mode_to_s`、`MixedModeS { sdd, sdc, scd, scc }`、`Network::mixed_mode_at(index)` |
+| 写出 | `Network::to_touchstone(format~, unit~)`、`Network::to_touchstone_v2(format~, unit~)`、`FreqUnit` |
 | 插值 | `Network::interpolate_at / param_interpolated_at / resample` |
 | 组合 | `Network::cascade(other)`、`Network::renormalize(new_z0)`、`Network::deembed_left / deembed_right(fixture)`、`Network::reduce_to_one_port(port~)` |
 | 指标 | `return_loss_db`、`insertion_loss_db`、`vswr`、`Network::return_loss_at / insertion_loss_at / vswr_at / group_delay_at / group_delays`、`stability`、`Network::stability_at`、`input_impedance`、`reflection_coefficient`、`Network::input_impedance_at`、`Network::check_band`、`BandCheck`、`BandMetric` |
@@ -112,7 +178,9 @@ test "quick start: parse and measure insertion loss" {
 | 复数 | `Complex::new / from_polar / from_polar_deg / abs / arg / arg_deg / conj / reciprocal`，运算符 `+ - * /` 与一元 `-` |
 
 示例数据文件在 `examples/` 目录：`series-resistor.s2p`（50 Ω 串联电阻）、
-`load-100ohm.s1p`（100 Ω 负载），文件注释中写明了各自的解析解。
+`load-100ohm.s1p`（100 Ω 负载），文件注释中写明了各自的解析解；
+`measured-amplifier.s2p`（2 端口 Touchstone 2.0，含噪声数据）和
+`measured-antenna.s1p`（1 端口扫频）是合成的实测风格演示数据。
 完整接口说明见 [docs/API.md](docs/API.md)。
 
 ## 测试
@@ -126,7 +194,8 @@ moon test --deny-warn
 理想延迟线、纯电阻负载），覆盖三种数据格式、单位换算、续行、错误行号、
 转换往返一致性（误差 < 1e-9）、级联、重归一化、写出往返、插值、
 去嵌入、稳定性因子、阻抗已知值、Touchstone 2.0 关键字行与噪声参数、
-H/G 混合参数、端口约简与频带内指标检查。
+H/G 混合参数、端口约简与频带内指标检查、混合模式 S（Sdd/Sdc/Scd/Scc）
+与 Touchstone 2.0 写出往返。
 GitHub Actions 在 Ubuntu / macOS /
 Windows 三平台跑 `moon check --deny-warn`、格式检查与全目标测试。
 
