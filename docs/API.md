@@ -5,6 +5,19 @@
 端口数不支持/无数据记录除外），不 panic。公开矩阵函数要求传入形状正确的
 方阵（1×1 / 2×2；混合模式转换要求 4×4）；ragged 或空矩阵返回明确错误。
 
+## API 约定
+
+- **错误类型**：所有可失败操作统一返回 `Result[T, String]`（无自定义错误枚举）；
+  错误串包含原因，解析类错误尽可能包含行号，矩阵奇异/越界/畸形参数返回 `Err` 而非 panic。
+- **命名**：`*_db` 表示 dB 量，无后缀的对应函数返回线性值；
+  `*_at(index, ...)` 表示对指定频点的计算；`to_*` 为转换/序列化；
+  `is_*` 为布尔性质检查；`select_ports` / `reduce_to_one_port` 为端口约简。
+- **参数**：矩阵一律行主序 `matrix[row][col]`，行列与端口下标 0 基；
+  频率单位 Hz、阻抗 Ω、导纳 S；默认参数用带标签 `name~=default`，
+  真正可选的数值参数用 `name? : T`（未传为 `None`）；`tolerance~` 统一使用绝对容差。
+- **共享结构**：公开 `Network` 字段可直接读取；改变参考阻抗/端口子集的操作
+  返回新的 `Network`，不原地修改输入。
+
 ## 数据类型
 
 | 类型 | 说明 |
@@ -124,10 +137,10 @@ Touchstone 2.0 关键字行（支持 N 端口，含 `[Number of Ports] > 2` 的 
 
 ## 端口约简（reduce.mbt）
 
-- `Network::reduce_to_one_port(port~=0)`：将 2 端口网络约简为 1 端口；
-  `port` 为保留端口（0 基，默认保留端口 1），另一端口端接参考阻抗 `z0`。
-  结果为同 `z0`、同频率点的 1 端口 S 参数（`S11 = 原 Sii`），支持任意输入
-  参数类型（先转 S），并丢弃 2 端口噪声参数。
+- `Network::reduce_to_one_port(port~=0)`：将任意 `>= 2` 端口网络约简为 1 端口；
+  `port` 为保留端口（0 基，默认保留端口 1），其余端口端接各自参考阻抗。
+  等价于 `select_ports([port])`：返回保留端口的参考阻抗、同频率点的
+  1 端口 S 参数（`S11 = 原 Sii`），支持任意输入参数类型（先转 S），并丢弃噪声参数。
 
 ## 指标（metrics.mbt / stability.mbt / impedance.mbt / band.mbt）
 
@@ -139,11 +152,13 @@ Touchstone 2.0 关键字行（支持 N 端口，含 `[Number of Ports] > 2` 的 
 - `stability(s_matrix)` / `Network::stability_at(index)`：
   Rollett K 因子、`|Delta|`、Edwards-Sinsky mu 因子与无条件稳定判据
   （`K > 1` 且 `|Delta| < 1`）；`s_delta(s_matrix)` 单独取 Delta。
-- `input_impedance(gamma, z0)` / `reflection_coefficient(zin, z0)` /
-  `normalized_impedance(zin, z0)`：阻抗与反射系数互转，
-  开路（`gamma = 1`）等奇异情形返回错误。
+- `input_impedance(gamma, z0)` / `reflection_coefficient(zin, z0)`：
+  阻抗与反射系数互转，开路（`gamma = 1`）等奇异情形返回错误；
+  `normalized_impedance(zin, z0)` 单独见下。
 - `Network::input_impedance_at(index, port~=0)`：由对角 Sii 计算
-  输入阻抗（另一端口接参考阻抗终端）。
+  输入阻抗（其他端口接参考阻抗终端）。
+- `normalized_impedance(zin, z0)`：返回 `zin / z0`（不返回 `Result`，
+  不校验 `z0 > 0`，调用方需保证正有限参考阻抗）。
 - `Network::check_band(start_hz, stop_hz, min_return_loss_db?, max_insertion_loss_db?)`：
   对闭区间频率内已有频点检查 RL ≥ 阈值、IL ≤ 阈值，至少给一个阈值；
   返回 `BandCheck`（总体是否通过、检查点数、各指标的最差点与是否通过）。

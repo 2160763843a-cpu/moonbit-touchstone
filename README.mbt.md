@@ -1,5 +1,7 @@
 # moonbit-touchstone
 
+> English version: [README.en.md](README.en.md)
+
 纯 MoonBit 实现的 Touchstone S 参数库：解析 `.s1p` / `.s2p` / `.s3p` / `.s4p`（及任意 N 端口）网络参数文件，
 做 S/Y/Z/ABCD 参数转换、网络级联、参考阻抗重归一化，并计算回波损耗、
 插入损耗、VSWR、群时延等射频指标，导出 CSV / JSON / 文本报告。
@@ -45,7 +47,7 @@ MoonBit 生态此前没有现成的 Touchstone 解析与分析库，本项目填
   对齐不同扫频数据；越界报错不外推。
 - **组合与去嵌入**：级联之外，`deembed_left` / `deembed_right`
   经 ABCD 逆矩阵去除 VNA 夹具（线缆、转接头、launch 结构）；
-  `reduce_to_one_port(port~)` 将 2 端口约简为 1 端口（另一端口端接参考阻抗）。
+  `reduce_to_one_port(port~)` 将任意 ≥ 2 端口网络约简为 1 端口（保留指定端口，其余端口端接参考阻抗，等价于 `select_ports([port])`）。
 - **指标**：回波损耗（dB）、插入损耗（dB）、VSWR、
   由 S21 相位差分近似的群时延；放大器稳定性 Rollett K 因子、
   `|Delta|` 与 mu 因子；输入阻抗 / 反射系数 / 归一化阻抗互转；
@@ -209,7 +211,7 @@ test "v0.6 demo: mixed-mode S and Touchstone 2.0 round trip" {
 `load-100ohm.s1p`（100 Ω 负载），文件注释中写明了各自的解析解；
 `measured-amplifier.s2p`（2 端口 Touchstone 2.0，含噪声数据）和
 `measured-antenna.s1p`（1 端口扫频）是合成的实测风格演示数据。
-完整接口说明见 [docs/API.md](docs/API.md)。
+完整接口说明见 [docs/API.md](docs/API.md)，版本历史见 [CHANGELOG.md](CHANGELOG.md)。
 
 ## 测试
 

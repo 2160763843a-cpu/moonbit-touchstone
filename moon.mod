@@ -3,7 +3,7 @@
 
 name = "2160763843a-cpu/moonbit-touchstone"
 
-version = "0.9.0"
+version = "1.0.0"
 
 readme = "README.mbt.md"
 
