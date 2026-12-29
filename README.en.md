@@ -1,0 +1,222 @@
+# moonbit-touchstone
+
+[中文版](README.mbt.md)
+
+A pure MoonBit library for Touchstone S-parameters: parse `.s1p` / `.s2p` /
+`.s3p` / `.s4p` (and arbitrary N-port) network parameter files, convert
+S/Y/Z/H/G/ABCD parameters, cascade networks, renormalize reference
+impedances, compute RF metrics, noise figures, stability/gain circles and
+time-domain responses, and export CSV / JSON / text reports.
+
+Touchstone is the de-facto standard format for exchanging network
+parameters in RF and microwave engineering. VNAs, EM simulators and device
+vendor models almost always ship `.s1p` / `.s2p` / `.s3p` / `.s4p` data.
+Before this project the MoonBit ecosystem had no Touchstone parser and
+analysis library; this project fills that gap with zero third-party
+dependencies (only the MoonBit standard library) and compiles to
+Wasm / JS / Native, suitable for browser-side S-parameter visualization
+or automated acceptance checks in toolchains.
+
+## Features
+
+- **Parsing** Touchstone 1.0 and 2.0 (1-port, 2-port and arbitrary N-port):
+  option lines `# unit parameter format R impedance` (Hz/kHz/MHz/GHz,
+  S/Y/Z/H/G, RI/MA/DB), `!` comments, continuation across lines, frequencies
+  normalized to Hz. 1-port files read `S11`; 2-port files preserve the
+  standard `11 21 12 22` order; 3+ port files are read as an N×N matrix
+  row-major across lines. Convenience entries `parse_s3p` / `parse_s4p` and
+  arbitrary-N `parse_touchstone(text, ports)` are provided. Touchstone 2.0
+  keyword lines support `[Version]`, `[Number of Ports]`,
+  `[Number of Frequencies]`, `[Reference]` (overrides option-line `R`,
+  supports per-port real reference impedances stored in
+  `Network.reference_impedances` and preserved by v2 writing),
+  `[Matrix Format] Full`, `[Two-Port Data Order]` (`21_12` / `12_21`),
+  `[Network Data]`, `[Noise Data]` (parsed as noise parameters), information
+  section skipping and `[End]`; declared port and frequency counts are
+  checked against the data. Parse errors return line-numbered `Err` values
+  and never panic.
+- **Complex numbers** `Complex`: overloaded `+ - * /` and unary `-`,
+  magnitude, phase, polar constructors.
+- **Data model** `Network { ports, z0, kind, freqs, matrices, noise,
+  reference_impedances }` with matrix and per-parameter access by frequency
+  point.
+- **N-port operations**: `select_ports` picks an arbitrary port subset
+  (remaining ports terminated in their reference impedances, returning the
+  principal-submatrix subnetwork); N-port `renormalize` uses the matrix
+  formula `S'=(S-ΓI)(I-ΓS)^-1`; `is_reciprocal` / `is_passive` check
+  reciprocity and passivity (`I - SᴴS >= 0`) for any N.
+- **Parameter conversions**: S↔Z, S↔Y (with matrix inversion; singular
+  matrices return errors), 2-port S↔H/G (hybrid / inverse hybrid), 2-port
+  S↔ABCD, two 2-port network cascade, reference impedance renormalization.
+- **Mixed-mode S**: 4-port single-ended S matrix ↔ mixed-mode blocks
+  (`Sdd` / `Sdc` / `Scd` / `Scc`, normalized differential/common-mode
+  transform and inverse, plus `Network::mixed_mode_at(index)`).
+- **Writing**: `Network::to_touchstone` serializes back to Touchstone 1.0
+  text with optional RI/MA/DB format and frequency unit, matching the parser;
+  `Network::to_touchstone_v2` writes Touchstone 2.0 keyword headers,
+  `[Network Data]`, `[Reference]` (preserving per-port reference
+  impedances), `[Noise Data]` and `[End]`, with N-port data round-tripping
+  through the parser.
+- **Interpolation**: `interpolate_at` / `resample` perform complex-domain
+  linear interpolation to align different frequency sweeps; out-of-range
+  requests return errors instead of extrapolating.
+- **Combining and de-embedding**: besides cascade, `deembed_left` /
+  `deembed_right` remove VNA fixtures (cables, adapters, launches) via ABCD
+  inverse matrices; `select_ports` / `reduce_to_one_port(port~)` reduce
+  multi-port networks.
+- **Metrics**: return loss (dB), insertion loss (dB), VSWR, group delay
+  approximated by S21 phase differences (returns an explicit undefined error
+  when S21 = 0); Rollett K factor, `|Delta|` and mu stability factors; input
+  impedance / reflection coefficient / normalized impedance; `check_band`
+  checks RL/IL thresholds over a frequency band and reports pass/fail plus
+  the worst point for each metric.
+- **Noise and available gain**: compute noise factor / noise figure at any
+  source reflection coefficient from `[Noise Data]` (Fmin, Γopt, normalized
+  Rn), plus `available_gain` / `Network::available_gain_at` /
+  `available_gain_db_at`.
+- **Stability circles**: `input_stability_circle` /
+  `output_stability_circle` / `stability_circles` and
+  `Network::stability_circles_at(index)` return centers and radii.
+- **Gain circles**: `available_gain_circle` / `power_gain_circle` and
+  `Network::available_gain_circle_at` / `power_gain_circle_at(index,
+  target_gain_db)` return `GainCircle { center, radius }` for a target gain
+  in dB.
+- **Time-domain response**: `Network::time_domain_response(row~, col~,
+  freq_step_hz?)` resamples nonuniform sweeps onto a uniform grid,
+  conjugate-completes negative frequencies and runs an IFFT to return
+  `TimeDomainResponse { dt, times, impulse, step }`;
+  `TimeDomainResponse::to_csv()` exports `time_s,impulse,step`.
+- **Robustness**: public matrix functions return explicit errors for ragged
+  or empty matrices instead of panicking; `group_delay` has defined error
+  behavior when S21 = 0.
+- **Export**: CSV strings, JSON strings, human-readable summary reports,
+  Smith-chart trajectory CSV (gamma trace + input impedance + normalized
+  impedance) and time-domain CSV.
+
+## Quick start
+
+Run the built-in demo (parses an embedded `.s2p`, prints the summary, CSV
+export, cascade and renormalization results), or read a real Touchstone
+file directly:
+
+```bash
+moon run cmd/main
+moon run cmd/main -- examples/series-resistor.s2p
+moon run cmd/main -- examples/load-100ohm.s1p
+moon run cmd/main -- examples/measured-amplifier.s2p
+moon run cmd/main -- examples/measured-antenna.s1p
+```
+
+Install the library from mooncakes:
+
+```bash
+moon add 2160763843a-cpu/moonbit-touchstone
+```
+
+Then import it in `moon.pkg`:
+
+```text
+import {
+  "2160763843a-cpu/moonbit-touchstone",
+}
+```
+
+Parse and analyze the S-parameters of a 50 Ω series resistor
+(analytic values: S11 = S22 = 1/3, S21 = S12 = 2/3, insertion loss ≈ 3.52 dB):
+
+```mbt check
+///|
+test "quick start: parse and measure insertion loss" {
+  let text = "# GHz S RI R 50\n" +
+    "1.0  0.3333333333333333 0  0.6666666666666666 0  " +
+    "0.6666666666666666 0  0.3333333333333333 0\n"
+  let network = match @moonbit-touchstone.parse_s2p(text) {
+    Ok(n) => n
+    Err(message) => fail(message)
+  }
+  assert_eq(network.point_count(), 1)
+  assert_eq(network.freq_at(0), Some(1.0e9))
+  match network.insertion_loss_at(0) {
+    Ok(il) => assert_true(il > 3.52 && il < 3.53)
+    Err(message) => fail(message)
+  }
+  // Cascading it with itself equals a 100 Ω series resistor, S21 = 0.5
+  let cascaded = match network.cascade(network) {
+    Ok(n) => n
+    Err(message) => fail(message)
+  }
+  match cascaded.param_at(0, 1, 0) {
+    Some(s21) => assert_true((s21.re - 0.5).abs() < 1.0e-12)
+    None => fail("missing S21")
+  }
+}
+```
+
+## Examples
+
+`examples/` contains analytic fixtures `series-resistor.s2p` (50 Ω series
+resistor) and `load-100ohm.s1p` (100 Ω load), whose file comments document
+their analytic solutions, plus synthetic measured-style demo files:
+
+- `examples/measured-amplifier.s2p`: Touchstone 2.0, `# GHz S MA R 50`,
+  8 frequency points with a full `[Network Data]` section and `[Noise Data]`
+  (NFmin, Γopt, Rn); demonstrates 2.0 parsing, noise parameter reading,
+  summary / CSV / Smith export and `to_touchstone_v2` round trips.
+- `examples/measured-antenna.s1p`: 1-port antenna impedance sweep
+  (11 frequency points), demonstrating 1-port metrics and Smith-chart trace
+  export.
+
+```bash
+moon run cmd/main -- examples/measured-amplifier.s2p
+moon run cmd/main -- examples/measured-antenna.s1p
+```
+
+## API overview
+
+| Category | API |
+| --- | --- |
+| Parsing | `parse_s1p(text)`, `parse_s2p(text)`, `parse_s3p(text)`, `parse_s4p(text)`, `parse_touchstone(text, ports)` (any N), `parse_touchstone_auto(text)` — all return `Result[Network, String]` |
+| Data | `Network::point_count / freq_at / matrix_at / param_at / freq_min / freq_max` |
+| N-port | `Network::select_ports(ports)`, `Network::reduce_to_one_port(port~)`, N-port `renormalize`, `is_reciprocal`, `is_passive`, `Network::is_reciprocal / is_passive` |
+| Conversions | `Network::to_s / to_y / to_z / to_h / to_g / to_kind`, `convert_matrix`, `s_to_abcd`, `abcd_to_s`, `s_to_h / h_to_s / s_to_g / g_to_s` |
+| Mixed-mode | `s_to_mixed_mode`, `mixed_mode_to_s`, `MixedModeS { sdd, sdc, scd, scc }`, `Network::mixed_mode_at(index)` |
+| Writing | `Network::to_touchstone(format~, unit~)`, `Network::to_touchstone_v2(format~, unit~)`, `FreqUnit` |
+| Interpolation | `Network::interpolate_at / param_interpolated_at / resample` |
+| Combining | `Network::cascade(other)`, `Network::renormalize(new_z0)`, `Network::deembed_left / deembed_right(fixture)` |
+| Metrics | `return_loss_db`, `insertion_loss_db`, `vswr`, `Network::return_loss_at / insertion_loss_at / vswr_at / group_delay_at / group_delays`, `stability`, `Network::stability_at`, `input_impedance`, `reflection_coefficient`, `Network::input_impedance_at`, `Network::check_band`, `BandCheck`, `BandMetric` |
+| Noise / gain | `NoiseParams::noise_factor / noise_figure_db`, `Network::noise_params_at / noise_factor / noise_figure_db`, `available_gain`, `Network::available_gain_at / available_gain_db_at` |
+| Stability circles | `input_stability_circle`, `output_stability_circle`, `stability_circles`, `StabilityCircle`, `StabilityCircles`, `Network::stability_circles_at` |
+| Gain circles | `available_gain_circle`, `power_gain_circle`, `GainCircle`, `Network::available_gain_circle_at / power_gain_circle_at` |
+| Time domain | `inverse_fft`, `Network::time_domain_response`, `TimeDomainResponse { dt, times, impulse, step }`, `TimeDomainResponse::to_csv` |
+| Export | `Network::to_csv / to_json / summary / smith_chart_csv`, `TimeDomainResponse::to_csv`, `format_freq`, `format_fixed` |
+| Complex | `Complex::new / from_polar / from_polar_deg / abs / arg / arg_deg / conj / reciprocal`, operators `+ - * /` and unary `-` |
+
+Full interface documentation is in [docs/API.md](docs/API.md). See also
+[CHANGELOG.md](CHANGELOG.md) for version history.
+
+## Testing
+
+```bash
+moon check --deny-warn
+moon test --deny-warn
+```
+
+All fixtures use networks with known analytic solutions (series resistor,
+L network, ideal through, ideal delay line, pure resistive load), covering
+the three data formats, unit conversions, continuations, error line numbers,
+conversion round trips (error < 1e-9), cascade, renormalization, write round
+trips, interpolation, de-embedding, stability factors, known impedance
+values, Touchstone 2.0 keyword lines and noise parameters, H/G parameters,
+port reduction and in-band metric checks, mixed-mode S (Sdd/Sdc/Scd/Scc)
+and Touchstone 2.0 writing, noise figures and available gain, stability and
+gain circles, per-port reference impedances, time-domain impulse/step
+responses, N-port (3/4/5-port `.s3p`/`.s4p` parsing, v2 round trips,
+port-subnetwork reduction, N-port renormalization, reciprocity/passivity),
+and ragged-matrix / S21=0 group-delay robustness tests.
+
+GitHub Actions runs `moon check --deny-warn`, formatting checks and
+all-target tests on Ubuntu / macOS / Windows.
+
+## License
+
+Apache-2.0, see [LICENSE](LICENSE).

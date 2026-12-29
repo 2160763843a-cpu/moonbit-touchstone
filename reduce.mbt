@@ -1,23 +1,21 @@
 ///|
-/// Reduce a 2-port network to a 1-port network by terminating one port in
-/// the reference impedance `z0` and keeping the other port.
+/// Reduce a network with at least 2 ports to a 1-port network by
+/// terminating all other ports in their reference impedances and keeping
+/// the selected port.
 ///
-/// `port` selects the kept port (0-based: `0` keeps port 1 and terminates
-/// port 2, `1` keeps port 2 and terminates port 1). The result is a
-/// 1-port S-parameter `Network` at the same reference impedance and
-/// frequencies, with `S11 = Sii` of the original 2-port S matrix because
-/// the other port is matched to `z0`.
-///
-/// Any input parameter kind (S/Y/Z/H/G) is converted to S first, and the
-/// noise parameters are dropped because they describe the original
-/// 2-port device.
+/// `port` selects the kept port (0-based, default 0). This is a convenience
+/// wrapper around `select_ports([port])`: the result is a 1-port
+/// S-parameter `Network` at the kept port's reference impedance and the
+/// same frequencies, with `S11 = Sii` of the original S matrix because all
+/// other ports are matched. Any input parameter kind (S/Y/Z/H/G) is
+/// converted to S first, and noise parameters are dropped.
 pub fn Network::reduce_to_one_port(
   self : Network,
   port~ : Int32 = 0,
 ) -> Result[Network, String] {
-  if self.ports != 2 {
+  if self.ports < 2 {
     return Err(
-      "port reduction requires a 2-port network, got \{self.ports}-port",
+      "port reduction requires a network with at least 2 ports, got \{self.ports}-port",
     )
   }
   if port < 0 || port >= self.ports {
@@ -25,26 +23,5 @@ pub fn Network::reduce_to_one_port(
       "port index \{port} out of range for a \{self.ports}-port network",
     )
   }
-  let s = match self.to_s() {
-    Ok(v) => v
-    Err(message) => return Err(message)
-  }
-  let matrices : Array[Array[Array[Complex]]] = []
-  for matrix in s.matrices {
-    matrices.push([[matrix[port][port]]])
-  }
-  let kept_z0 = if port < s.reference_impedances.length() {
-    s.reference_impedances[port]
-  } else {
-    s.z0
-  }
-  Ok({
-    ports: 1,
-    z0: kept_z0,
-    kind: S,
-    freqs: s.freqs,
-    matrices,
-    noise: [],
-    reference_impedances: [kept_z0],
-  })
+  self.select_ports([port])
 }
