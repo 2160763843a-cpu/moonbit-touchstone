@@ -30,7 +30,9 @@ or automated acceptance checks in toolchains.
   `[Number of Frequencies]`, `[Reference]` (overrides option-line `R`,
   supports per-port real reference impedances stored in
   `Network.reference_impedances` and preserved by v2 writing),
-  `[Matrix Format] Full`, `[Two-Port Data Order]` (`21_12` / `12_21`),
+  `[Matrix Format]` (`Full` / `Lower` / `Upper`; triangular formats are
+  row-wise including the diagonal and reconstruct symmetry),
+  `[Two-Port Data Order]` (`21_12` / `12_21`),
   `[Network Data]`, `[Noise Data]` (parsed as noise parameters), information
   section skipping and `[End]`; declared port and frequency counts are
   checked against the data. Parse errors return line-numbered `Err` values
@@ -88,7 +90,9 @@ or automated acceptance checks in toolchains.
   `TimeDomainResponse::to_csv()` exports `time_s,impulse,step`.
 - **Robustness**: public matrix functions return explicit errors for ragged
   or empty matrices instead of panicking; `group_delay` has defined error
-  behavior when S21 = 0.
+  behavior when S21 = 0; parser input limits are explicit: ports ≤ 32,
+  frequencies/noise points ≤ 1,000,000, line length ≤ 65,536 characters,
+  with clear errors when exceeded.
 - **Export**: CSV strings, JSON strings, human-readable summary reports,
   Smith-chart trajectory CSV (gamma trace + input impedance + normalized
   impedance) and time-domain CSV.
@@ -180,7 +184,7 @@ moon run cmd/main -- examples/measured-antenna.s1p
 | N-port | `Network::select_ports(ports)`, `Network::reduce_to_one_port(port~)`, N-port `renormalize`, `is_reciprocal`, `is_passive`, `Network::is_reciprocal / is_passive` |
 | Conversions | `Network::to_s / to_y / to_z / to_h / to_g / to_kind`, `convert_matrix`, `s_to_abcd`, `abcd_to_s`, `s_to_h / h_to_s / s_to_g / g_to_s` |
 | Mixed-mode | `s_to_mixed_mode`, `mixed_mode_to_s`, `MixedModeS { sdd, sdc, scd, scc }`, `Network::mixed_mode_at(index)` |
-| Writing | `Network::to_touchstone(format~, unit~)`, `Network::to_touchstone_v2(format~, unit~)`, `FreqUnit` |
+| Writing | `Network::to_touchstone(format~, unit~)`, `Network::to_touchstone_v2(format~, unit~, matrix_format~)`, `FreqUnit`, `MatrixFormat` |
 | Interpolation | `Network::interpolate_at / param_interpolated_at / resample` |
 | Combining | `Network::cascade(other)`, `Network::renormalize(new_z0)`, `Network::deembed_left / deembed_right(fixture)` |
 | Metrics | `return_loss_db`, `insertion_loss_db`, `vswr`, `Network::return_loss_at / insertion_loss_at / vswr_at / group_delay_at / group_delays`, `stability`, `Network::stability_at`, `input_impedance`, `reflection_coefficient`, `Network::input_impedance_at`, `Network::check_band`, `BandCheck`, `BandMetric` |
@@ -216,6 +220,17 @@ and ragged-matrix / S21=0 group-delay robustness tests.
 
 GitHub Actions runs `moon check --deny-warn`, formatting checks and
 all-target tests on Ubuntu / macOS / Windows.
+
+## Independent numerical validation
+
+`tools/reference_check.py` computes independent NumPy reference values for
+S→Z, S→Y, cascade and 50→75 Ω renormalization on the same 1 GHz complex
+2-port networks and writes them to `evidence/reference.json` (NumPy is used
+as the fallback because scikit-rf is not installed in this environment; the
+actual engine is recorded in the JSON). MoonBit tests assert element-wise
+equality within an absolute tolerance of **1e-9**. See
+[docs/VALIDATION.md](docs/VALIDATION.md) for the method and reproduction
+command. The suite currently has **78** passing tests.
 
 ## License
 

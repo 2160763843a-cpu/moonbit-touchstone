@@ -5,14 +5,18 @@
 /// The output contains `[Version] 2.0`, the option line
 /// (`# <unit> <kind> <format> R <z0>`), `[Number of Ports]`,
 /// `[Number of Frequencies]`, `[Number of Noise Frequencies]`,
-/// `[Reference]`, `[Matrix Format] Full`, `[Two-Port Data Order] 21_12`
-/// for 2-port networks, `[Network Data]`, the data records, optional
-/// `[Noise Data]` rows, and `[End]`. Data records are written in the
-/// standard `11 21 12 22` 2-port order, and row-major for 3+ ports;
-/// noise rows are
+/// `[Reference]`, `[Matrix Format] {Full|Lower|Upper}`,
+/// `[Two-Port Data Order] 21_12` for 2-port networks, `[Network Data]`,
+/// the data records, optional `[Noise Data]` rows, and `[End]`.
+/// Data records are written in the standard `11 21 12 22` 2-port order,
+/// row-major for 3+ ports (Full), and row-wise triangular including the
+/// diagonal for Lower/Upper (which assumes a symmetric matrix and omits
+/// the other triangle). Noise rows are
 /// `freq nf_min_db |gamma_opt| angle_deg rn_normalized` in the selected
 /// frequency unit. The output can be read back with `parse_s1p` /
-/// `parse_s2p`, including the stored noise parameters.
+/// `parse_s2p` / `parse_s3p` / `parse_s4p` / `parse_touchstone`, including
+/// Lower/Upper triangular layouts, noise parameters, and per-port
+/// reference impedances.
 ///
 /// As with `to_touchstone`, `DB` format writes zero magnitude as
 /// `-300` dB and non-finite numbers as `0`.
@@ -20,6 +24,7 @@ pub fn Network::to_touchstone_v2(
   self : Network,
   format~ : DataFormat = RI,
   unit~ : FreqUnit = GHz,
+  matrix_format~ : MatrixFormat = Full,
 ) -> String {
   let builder = StringBuilder()
   builder.write_string("[Version] 2.0\n")
@@ -39,7 +44,7 @@ pub fn Network::to_touchstone_v2(
     builder.write_string(" \{format_number(value)}")
   }
   builder.write_string("\n")
-  builder.write_string("[Matrix Format] Full\n")
+  builder.write_string("[Matrix Format] \{matrix_format.name()}\n")
   if self.ports == 2 {
     builder.write_string("[Two-Port Data Order] 21_12\n")
   }
@@ -47,7 +52,7 @@ pub fn Network::to_touchstone_v2(
   let scale = unit.scale()
   for i, matrix in self.matrices {
     builder.write_string(format_number(self.freqs[i] / scale))
-    let order = touchstone_data_order(self.ports)
+    let order = touchstone_data_order_for_format(self.ports, matrix_format)
     for (row, col) in order {
       let (a, b) = complex_to_pair(matrix[row][col], format)
       builder.write_string("  \{format_number(a)} \{format_number(b)}")
@@ -66,4 +71,29 @@ pub fn Network::to_touchstone_v2(
   }
   builder.write_string("[End]\n")
   builder.to_string()
+}
+
+///|
+/// Row/column emission order for the requested matrix format.
+fn touchstone_data_order_for_format(
+  ports : Int32,
+  matrix_format : MatrixFormat,
+) -> Array[(Int32, Int32)] {
+  let order : Array[(Int32, Int32)] = []
+  match matrix_format {
+    Full => return touchstone_data_order(ports)
+    Lower =>
+      for row in 0..<ports {
+        for col in 0..<(row + 1) {
+          order.push((row, col))
+        }
+      }
+    Upper =>
+      for row in 0..<ports {
+        for col in row..<ports {
+          order.push((row, col))
+        }
+      }
+  }
+  order
 }
