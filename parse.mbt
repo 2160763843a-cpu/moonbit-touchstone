@@ -57,7 +57,8 @@ priv struct Token {
 /// Parse Touchstone text for a network with `ports` ports (1 or 2).
 ///
 /// Handles the option line (`# unit parameter format R impedance`, with
-/// units Hz/kHz/MHz/GHz, parameters S/Y/Z and formats RI/MA/DB), `!`
+/// units Hz/kHz/MHz/GHz, parameters S/Y/Z/H/G and formats RI/MA/DB; H/G
+/// are only accepted for 2-port files), `!`
 /// comments anywhere on a line, and data records continued across lines.
 /// Frequencies are converted to Hz. For 2-port files the value order is
 /// `11 21 12 22` as required by the specification; the returned matrices
@@ -138,7 +139,7 @@ pub fn parse_touchstone(
         return Err("line \{line_no}: duplicate option line")
       }
       seen_option_line = true
-      match parse_option_line(line, line_no, options) {
+      match parse_option_line(line, line_no, ports, options) {
         Ok(_) => ()
         Err(message) => return Err(message)
       }
@@ -442,6 +443,7 @@ fn parse_reference(
 fn parse_option_line(
   line : String,
   line_no : Int32,
+  ports : Int32,
   options : ParseOptions,
 ) -> Result[Unit, String] {
   let parts = split_whitespace(line)
@@ -488,6 +490,20 @@ fn parse_option_line(
       options.kind = Y
     } else if token == "Z" {
       options.kind = Z
+    } else if token == "H" {
+      if ports != 2 {
+        return Err(
+          "line \{line_no}: H parameters are only defined for 2-port networks",
+        )
+      }
+      options.kind = H
+    } else if token == "G" {
+      if ports != 2 {
+        return Err(
+          "line \{line_no}: G parameters are only defined for 2-port networks",
+        )
+      }
+      options.kind = G
     } else if token == "RI" {
       options.format = RI
     } else if token == "MA" {
@@ -498,7 +514,7 @@ fn parse_option_line(
       expect_impedance = true
     } else {
       return Err(
-        "line \{line_no}: unrecognized option '\{parts[index]}' (expected a frequency unit Hz/kHz/MHz/GHz, parameter S/Y/Z, format RI/MA/DB, or R <impedance>)",
+        "line \{line_no}: unrecognized option '\{parts[index]}' (expected a frequency unit Hz/kHz/MHz/GHz, parameter S/Y/Z/H/G, format RI/MA/DB, or R <impedance>)",
       )
     }
     index += 1
@@ -522,6 +538,15 @@ fn build_network(
   options : ParseOptions,
 ) -> Result[Network, String] {
   let values_per_record = 1 + 2 * ports * ports
+  match options.kind {
+    H | G =>
+      if ports != 2 {
+        return Err(
+          "\{options.kind.name()} parameters are only defined for 2-port networks",
+        )
+      }
+    _ => ()
+  }
   if tokens.length() == 0 {
     return Err("no data records found in Touchstone input")
   }

@@ -4,20 +4,29 @@
 /// - `S`: scattering parameters, dimensionless, referenced to `z0`.
 /// - `Y`: admittance parameters, in siemens.
 /// - `Z`: impedance parameters, in ohms.
+/// - `H`: hybrid parameters (2-port only): `H11` in ohms, `H12` and
+///   `H21` dimensionless, `H22` in siemens.
+/// - `G`: inverse hybrid parameters (2-port only): `G11` in siemens,
+///   `G12` and `G21` dimensionless, `G22` in ohms.
 #derive(Debug, Eq)
 pub(all) enum ParamKind {
   S
   Y
   Z
+  H
+  G
 }
 
 ///|
-/// Short uppercase name of a parameter kind: `"S"`, `"Y"` or `"Z"`.
+/// Short uppercase name of a parameter kind: `"S"`, `"Y"`, `"Z"`, `"H"`
+/// or `"G"`.
 pub fn ParamKind::name(self : ParamKind) -> String {
   match self {
     S => "S"
     Y => "Y"
     Z => "Z"
+    H => "H"
+    G => "G"
   }
 }
 

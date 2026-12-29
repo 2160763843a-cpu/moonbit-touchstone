@@ -14,6 +14,10 @@ pub fn format_fixed(Double, Int32) -> String
 
 pub fn format_freq(Double) -> String
 
+pub fn g_to_s(Array[Array[Complex]], Double) -> Result[Array[Array[Complex]], String]
+
+pub fn h_to_s(Array[Array[Complex]], Double) -> Result[Array[Array[Complex]], String]
+
 pub let imag_unit : Complex
 
 pub fn input_impedance(Complex, Double) -> Result[Complex, String]
@@ -38,6 +42,10 @@ pub fn s_delta(Array[Array[Complex]]) -> Result[Complex, String]
 
 pub fn s_to_abcd(Array[Array[Complex]], Double) -> Result[Array[Array[Complex]], String]
 
+pub fn s_to_g(Array[Array[Complex]], Double) -> Result[Array[Array[Complex]], String]
+
+pub fn s_to_h(Array[Array[Complex]], Double) -> Result[Array[Array[Complex]], String]
+
 pub fn stability(Array[Array[Complex]]) -> Result[Stability, String]
 
 pub fn vswr(Complex) -> Double
@@ -45,6 +53,21 @@ pub fn vswr(Complex) -> Double
 // Errors
 
 // Types and methods
+#derive(@debug.Debug)
+pub(all) struct BandCheck {
+  passed : Bool
+  points_checked : Int32
+  return_loss : BandMetric?
+  insertion_loss : BandMetric?
+}
+
+#derive(@debug.Debug)
+pub(all) struct BandMetric {
+  worst_value_db : Double
+  worst_freq_hz : Double
+  passed : Bool
+}
+
 #derive(Eq, @debug.Debug)
 pub(all) struct Complex {
   re : Double
@@ -98,6 +121,7 @@ pub(all) struct Network {
   noise : Array[NoiseParams]
 }
 pub fn Network::cascade(Self, Self) -> Result[Self, String]
+pub fn Network::check_band(Self, Double, Double, min_return_loss_db? : Double, max_insertion_loss_db? : Double) -> Result[BandCheck, String]
 pub fn Network::deembed_left(Self, Self) -> Result[Self, String]
 pub fn Network::deembed_right(Self, Self) -> Result[Self, String]
 pub fn Network::freq_at(Self, Int32) -> Double?
@@ -112,6 +136,7 @@ pub fn Network::matrix_at(Self, Int32) -> Array[Array[Complex]]?
 pub fn Network::param_at(Self, Int32, Int32, Int32) -> Complex?
 pub fn Network::param_interpolated_at(Self, Double, Int32, Int32) -> Result[Complex, String]
 pub fn Network::point_count(Self) -> Int32
+pub fn Network::reduce_to_one_port(Self, port? : Int32) -> Result[Self, String]
 pub fn Network::renormalize(Self, Double) -> Result[Self, String]
 pub fn Network::resample(Self, Array[Double]) -> Result[Self, String]
 pub fn Network::return_loss_at(Self, Int32) -> Result[Double, String]
@@ -119,6 +144,8 @@ pub fn Network::smith_chart_csv(Self) -> Result[String, String]
 pub fn Network::stability_at(Self, Int32) -> Result[Stability, String]
 pub fn Network::summary(Self) -> String
 pub fn Network::to_csv(Self) -> String
+pub fn Network::to_g(Self) -> Result[Self, String]
+pub fn Network::to_h(Self) -> Result[Self, String]
 pub fn Network::to_json(Self) -> String
 pub fn Network::to_kind(Self, ParamKind) -> Result[Self, String]
 pub fn Network::to_s(Self) -> Result[Self, String]
@@ -140,6 +167,8 @@ pub(all) enum ParamKind {
   S
   Y
   Z
+  H
+  G
 }
 pub fn ParamKind::name(Self) -> String
 
