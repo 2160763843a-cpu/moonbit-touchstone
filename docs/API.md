@@ -29,12 +29,12 @@
 | `FreqUnit` | `Hz` / `KHz` / `MHz` / `GHz`，`name()` 与 `scale()`（每单位多少 Hz） |
 | `Network { ports, z0, kind, freqs, matrices, noise, reference_impedances }` | 扫频数据集；`freqs` 单位 Hz，`matrices[i]` 为行主序参数矩阵（2 端口即 `[[S11, S12], [S21, S22]]`）；`noise` 为 Touchstone 2.0 噪声参数（无则为空）；`reference_impedances` 为每端口参考阻抗（无 `[Reference]` 时各端口等于 `z0`） |
 | `Network::has_uniform_reference()` | 所有端口参考阻抗是否相同；不同时依赖单一参考阻抗的转换/级联/重归一化/去嵌入/混合模式操作会返回错误 |
-| `NoiseParams { freq, nf_min_db, gamma_opt, rn_normalized }` | `[Noise Data]` 单行：噪声频率 Hz、最小噪声系数 dB、最优源反射系数、归一化等效噪声电阻 |
+| `NoiseParams { freq, nf_min_db, gamma_opt, rn_normalized }` | 2 端口噪声参数单行：噪声频率 Hz、最小噪声系数 dB、最优源反射系数、归一化等效噪声电阻 `Rn/z0`（v1.0 文件直接为归一化值，v2.0 `[Noise Data]` 按物理 Ω 读入并除以 `z0`） |
 | `Stability { k, delta_abs, mu, unconditionally_stable }` | 放大器稳定性指标，见下 |
 | `BandMetric { worst_value_db, worst_freq_hz, passed }` | 频带内单个指标的最差值（RL 为最小值、IL 为最大值）、最差点频率与是否达标 |
 | `BandCheck { passed, points_checked, return_loss, insertion_loss }` | 频带内检查结果；`return_loss` / `insertion_loss` 为未提供阈值时的 `None` |
 | `MixedModeS { sdd, sdc, scd, scc }` | 4 端口单端 S 矩阵的混合模式 2×2 块；端口对 (1,2)/(3,4)，块顺序 `[D1, D2, C1, C2]` |
-| `StabilityCircle { center, radius }` | 稳定性圆 `|gamma - center| = radius`；`center` 为复数，`radius` 为非负实数 |
+| `StabilityCircle { center, radius, stable_inside }` | 稳定性圆 `|gamma - center| = radius`；`center` 为复数，`radius` 为非负实数，`stable_inside` 指示稳定区在圆内（`true`）或圆外（`false`） |
 | `StabilityCircles { input, output }` | 输入（ΓS 平面）与输出（ΓL 平面）稳定性圆 |
 | `GainCircle { center, radius }` | 增益圆 `|gamma - center| = radius`（可用增益圆在 ΓS 平面，功率增益圆在 ΓL 平面） |
 | `TimeDomainResponse { dt, times, impulse, step }` | 时域响应；`dt` 秒，`times`/`impulse`/`step` 等长 |
@@ -44,20 +44,27 @@
 - `parse_s1p(text)` / `parse_s2p(text)` / `parse_s3p(text)` / `parse_s4p(text)`：按端口数解析 Touchstone 文本。
 - `parse_touchstone(text, ports)`：通用入口，支持任意 `ports >= 1`。
 - `parse_touchstone_auto(text)`：优先按 Touchstone 2.0 的
-  `[Number of Ports]` 推断端口数，否则按首行完整记录的 token 数
-  `1+2*N^2` 推断（3→1 端口、9→2 端口、19→3 端口、33→4 端口等）。
+  `[Number of Ports]` 推断端口数，否则按首条完整记录（奇数 token 的首行加
+  后续偶数 token 续行，共 `1+2*N^2` 个数，涵盖 1/2 端口以及标准多行
+  `.s3p` 7+6+6=19、`.s4p` 9+8+8+8=33 等布局）推断端口数。
 
 支持选项行 `# 单位 参数 格式 R 阻抗`（缺省 GHz/S/MA/50Ω，大小写不敏感；参数支持 S/Y/Z/H/G，H/G 仅限 2 端口）、
 `!` 注释、跨行续行、Fortran `D` 指数。数据排布：1 端口读 `S11`；
 2 端口按规范特殊顺序 `11 21 12 22` 读入；3 端口及以上 Full 格式按 N×N 矩阵
 行主序 `S11 S12 ... S1N S21 ... SNN` 跨行续写读入。
+Touchstone 1.0 规范下 `Y`/`Z`/`H`/`G` 按 `R` 归一化存储（`Z_file = Z/R`、
+`Y_file = Y*R`、`H11_file = H11/R`、`H22_file = H22*R`、`G11_file = G11*R`、
+`G22_file = G22/R`），解析器自动还原为物理单位（Ω/S）；2 端口 v1.0 文件末尾
+频率不再递增（`f <= prev_f`）时自动切入噪声段（5 数一行，归一化 `Rn/R`）。
 
 Touchstone 2.0 关键字行（支持 N 端口，含 `[Number of Ports] > 2` 的 `[Network Data]`）：
 `[Version]`、`[Number of Ports]`、
 `[Number of Frequencies]`、`[Number of Noise Frequencies]`、`[Reference]`
 （每端口一个实数阻抗，或虚部为 0 的实部/虚部对，非零虚部报错；各端口可取不同的正实数，保存到 `Network.reference_impedances`，`z0` 取端口 1 的值，覆盖选项行的 `R` 值）、
 `[Matrix Format]`（`Full` / `Lower` / `Upper`）、`[Two-Port Data Order]`（`21_12` / `12_21`，仅 2 端口）、
-`[Network Data]`、`[Noise Data]`（解析为 `Network.noise`：频率、最小噪声系数 dB、最优源反射系数、归一化等效噪声电阻）、`[Begin Information]` /
+`[Network Data]`（v2.0 下 `Y`/`Z`/`H`/`G` 保持物理单位不缩放）、`[Noise Data]`
+（解析为 `Network.noise`：v2.0 规范中第 5 列为物理 Ω 的 `Rn`，解析时除以 `z0`
+归一化存入 `rn_normalized`）、`[Begin Information]` /
 `[End Information]`（跳过）、`[End]`。声明的端口数与频点数会与实际数据核对，
 不一致返回带行号的错误。
 
@@ -74,21 +81,24 @@ Touchstone 2.0 关键字行（支持 N 端口，含 `[Number of Ports] > 2` 的 
 - `MAX_PORTS = 32`：端口数超过上限报错；
 - `MAX_FREQUENCIES = 1000000`：`[Number of Frequencies]` 声明或实际频点数超限报错；
 - `MAX_NOISE_FREQUENCIES = 1000000`：噪声频点数超限报错；
-- `MAX_LINE_LENGTH = 65536`：任意输入行长度超限报错（含注释行与信息段）。
+- `MAX_LINE_LENGTH = 65536`：任意输入行长度超限报错（含注释行与信息段）；
+- `MAX_FFT_SIZE = 65536`（公开于 `time_domain.mbt`）：`inverse_fft` 与
+  `time_domain_response` 的 FFT 长度上限，防止 `Int32` 溢出与无界内存分配。
 
 ## 写出（write.mbt / write_v2.mbt）
 
 - `Network::to_touchstone(format~=RI, unit~=GHz)`：序列化回 Touchstone 1.0
-  文本，可选 RI/MA/DB 格式与频率单位；与解析器往返一致。
-  DB 格式下零模值写为 `-300` dB。
+  文本，可选 RI/MA/DB 格式与频率单位；非 S 参数按 Touchstone 1.0 规范用 `z0`
+  归一化写出，2 端口网络含噪声数据时附加 v1.0 尾行噪声数据（归一化 `Rn/R`），
+  与解析器往返一致。DB 格式下零模值写为 `-300` dB。
 - `Network::to_touchstone_v2(format~=RI, unit~=GHz, matrix_format~=Full)`：
   写出 Touchstone 2.0 文本，包含 `[Version] 2.0`、选项行、`[Number of Ports]`、
-  `[Number of Frequencies]`、`[Number of Noise Frequencies]`、`[Reference]`
-  （每端口参考阻抗，保留 `Network.reference_impedances` 中的每端口值）、
-  `[Matrix Format] {Full|Lower|Upper}`、2 端口的 `[Two-Port Data Order] 21_12`、
-  `[Network Data]`、数据记录（Full：2 端口 `11 21 12 22` 特殊顺序、3+ 端口行主序；
-  Lower/Upper：按行三角包含对角线，适用于对称矩阵，省略另一半）、
-  可选的 `[Noise Data]`（频率、NFmin dB、|Γopt|、∠Γopt 度、归一化 Rn）和 `[End]`；
+  `[Number of Frequencies]`、仅 2 端口且有噪声时输出的 `[Number of Noise Frequencies]`、
+  `[Reference]`（每端口参考阻抗，保留 `Network.reference_impedances` 中的每端口值）、
+  `[Matrix Format] {Full|Lower|Upper}`、2 端口 `Full` 格式的 `[Two-Port Data Order] 21_12`、
+  `[Network Data]`（`Y`/`Z`/`H`/`G` 保持物理单位；Full：2 端口 `11 21 12 22` 特殊顺序、
+  3+ 端口行主序；Lower/Upper：按行三角包含对角线，适用于对称矩阵，省略另一半）、
+  可选的 `[Noise Data]`（频率、NFmin dB、|Γopt|、∠Γopt 度、物理 Ω 的 `Rn`）和 `[End]`；
   支持 N 端口（`[Number of Ports] > 2`）数据往返，可被 `parse_s1p` / `parse_s2p` /
   `parse_s3p` / `parse_s4p` / `parse_touchstone(text, ports)` 读回，包括三角矩阵、噪声参数和每端口参考阻抗。
 
@@ -111,13 +121,15 @@ Touchstone 2.0 关键字行（支持 N 端口，含 `[Number of Ports] > 2` 的 
 - `s_to_h(s, z0)` / `h_to_s(h, z0)`：2 端口 S ↔ H；`s_to_g(s, z0)` /
   `g_to_s(g, z0)`：2 端口 S ↔ G。H11 单位为 Ω、H22 为 S，G11 为 S、G22 为 Ω，
   H12/H21/G12/G21 无量纲；分母为零返回错误。
-- `Network::cascade(other)`：两 2 端口级联（信号先过 `self`）；
-  频点须一致，参考阻抗不同时自动重归一化。
+- `Network::cascade(other)`：两 2 端口级联（信号先过 `self`），采用 S 域
+  Redheffer 星积实现，支持 `S21 = 0`（如开路开关、单向隔离器），仅在内部反射
+  回路奇异（`1 - S22_self * S11_other = 0`）时报错；频点须一致，参考阻抗不同时
+  自动重归一化。
 - `Network::renormalize(new_z0)`：换参考阻抗，物理网络不变，结果为 S 参数。
-  1 端口经 Z 实现（理想开路 Γ=1 会报错）；2 端口经 ABCD 实现
-  （`S21 == 0` 会报错）；3+ 端口使用 N 端口矩阵公式
-  `S' = (S - ΓI)(I - ΓS)^-1`，`Γ = (new_z0 - old_z0)/(new_z0 + old_z0)`。
-  `cascade`/`deembed` 仍要求 2 端口和非零传输。
+  对所有端口数 `N >= 1` 统一使用通用矩阵公式
+  `S' = (S - ΓI)(I - ΓS)^-1`，`Γ = (new_z0 - old_z0)/(new_z0 + old_z0)`
+  （1 端口理想开路 `S11 = 1`、2 端口 `S21 = 0` 均可正常重归一化）。
+  `deembed` 仍要求 2 端口且夹具可逆。
 
 ## N 端口操作（multiport.mbt）
 
@@ -165,16 +177,18 @@ Touchstone 2.0 关键字行（支持 N 端口，含 `[Number of Ports] > 2` 的 
 - `return_loss_db(gamma)`、`insertion_loss_db(s21)`、`vswr(gamma)`；
   网络版：`Network::return_loss_at / insertion_loss_at / vswr_at(index)`。
 - `Network::group_delay_at(index)` / `group_delays()`：
-  由 S21 相位差分近似的群时延（秒）；S21 为零的点相位未定义，
-  返回明确错误（不再是隐式 0 相位）。
+  由 S21 相位差分近似的群时延（秒）；内点分两段相邻 `wrap_angle` 相加
+  （支持每步高达 180° 的相移而不发生跨两步反号）；S21 为零的点相位未定义，
+  返回明确错误。
 - `stability(s_matrix)` / `Network::stability_at(index)`：
-  Rollett K 因子、`|Delta|`、Edwards-Sinsky mu 因子与无条件稳定判据
-  （`K > 1` 且 `|Delta| < 1`）；`s_delta(s_matrix)` 单独取 Delta。
+  Rollett K 因子、`|Delta|`、Edwards-Sinsky mu 因子（分母为零时按分子符号
+  返回 `±inf`/`NaN`）与无条件稳定判据（`K > 1` 且 `|Delta| < 1`）；
+  `s_delta(s_matrix)` 单独取 Delta。
 - `input_impedance(gamma, z0)` / `reflection_coefficient(zin, z0)`：
   阻抗与反射系数互转，开路（`gamma = 1`）等奇异情形返回错误；
   `normalized_impedance(zin, z0)` 单独见下。
-- `Network::input_impedance_at(index, port~=0)`：由对角 Sii 计算
-  输入阻抗（其他端口接参考阻抗终端）。
+- `Network::input_impedance_at(index, port~=0)`：由对角 Sii 与该端口参考阻抗
+  `reference_impedances[port]` 计算输入阻抗（其他端口接参考阻抗终端）。
 - `normalized_impedance(zin, z0)`：返回 `zin / z0`（不返回 `Result`，
   不校验 `z0 > 0`，调用方需保证正有限参考阻抗）。
 - `Network::check_band(start_hz, stop_hz, min_return_loss_db?, max_insertion_loss_db?)`：
@@ -205,10 +219,12 @@ Touchstone 2.0 关键字行（支持 N 端口，含 `[Number of Ports] > 2` 的 
 
 - `input_stability_circle(s_matrix)`：输入稳定性圆（ΓS 平面）
   `C_S = (S11 - Δ*S22*)* / (|S11|^2 - |Δ|^2)`，
-  `R_S = |S12*S21| / ||S11|^2 - |Δ|^2|`，`Δ = S11*S22 - S12*S21`。
+  `R_S = |S12*S21| / ||S11|^2 - |Δ|^2|`，`Δ = S11*S22 - S12*S21`，
+  `stable_inside = (|S11|^2 - |Δ|^2) < 0`。
 - `output_stability_circle(s_matrix)`：输出稳定性圆（ΓL 平面）
   `C_L = (S22 - Δ*S11*)* / (|S22|^2 - |Δ|^2)`，
-  `R_L = |S12*S21| / ||S22|^2 - |Δ|^2|`。
+  `R_L = |S12*S21| / ||S22|^2 - |Δ|^2|`，
+  `stable_inside = (|S22|^2 - |Δ|^2) < 0`。
 - `stability_circles(s_matrix)`：一次返回 `StabilityCircles { input, output }`。
 - `Network::stability_circles_at(index)`：2 端口网络单个频点的稳定性圆；
   非 2 端口、非 2×2 或圆分母为零时返回错误。
@@ -220,7 +236,7 @@ Touchstone 2.0 关键字行（支持 N 端口，含 `[Number of Ports] > 2` 的 
 - 目标线性增益 `G = 10^(target_gain_db/10)`；令可用增益取 `a=S11,b=S22`，
   功率增益取 `a=S22,b=S11`，`Δ = S11*S22 - S12*S21`，则
   `D = G*(|a|^2-|Δ|^2)+|S21|^2`，
-  `center = G*(a - b*·Δ)/D`，
+  `center = G*(a - b*·Δ)*/D`（注意外层共轭），
   `radius = sqrt(G^2*|a - b*·Δ|^2 - D*(G*(1-|b|^2)-|S21|^2)) / |D|`。
   返回 `GainCircle { center, radius }`；非 2×2、非有限目标或不存在实圆时返回错误。
 - `Network::available_gain_circle_at(index, target_gain_db)` /
@@ -229,7 +245,7 @@ Touchstone 2.0 关键字行（支持 N 端口，含 `[Number of Ports] > 2` 的 
 ## 时域响应（time_domain.mbt）
 
 - `inverse_fft(spectrum)`：复数谱的逆离散傅里叶变换（正指数，1/N 归一化），
-  仅支持 2 的幂长度，返回 `Result[Array[Complex], String]`。
+  迭代基-2 实现，仅支持 2 的幂长度且不超过 `MAX_FFT_SIZE`（65536），返回 `Result[Array[Complex], String]`。
 - `Network::time_domain_response(row~=0, col~=0, freq_step_hz?)`：对
   `matrix[row][col]` 做 IFFT 得到冲激/阶跃响应，返回 `TimeDomainResponse`。
   频点须严格递增且非负；`freq_step_hz` 省略时使用平均间隔
@@ -238,13 +254,14 @@ Touchstone 2.0 关键字行（支持 N 端口，含 `[Number of Ports] > 2` 的 
   `H[-f]=conj(H[f])` 共轭补全后做 radix-2 IFFT，因此冲激响应为实序列。
   `dt = 1/(N*freq_step_hz)`，`times[i] = i*dt`，`step` 为 `impulse` 的累积和。
   理想延迟线冲激峰出现在延迟时间附近，理想直通峰在 `t = 0`。
-  频点少于 2 个、非递增、步长非法或下标越界返回错误。
+  频点少于 2 个、非递增、步长非法、所需 FFT 长度超过 `MAX_FFT_SIZE` 或下标越界返回错误。
 - `TimeDomainResponse::to_csv()`：导出 `time_s,impulse,step` CSV，每个采样点一行。
 
 ## 导出（export.mbt / impedance.mbt）
 
-- `Network::to_csv()`：`freq_hz` + 各参数实/虚部列。
-- `Network::to_json()`：`{ports, z0, kind, points:[{freq_hz, matrix}]}`。
+- `Network::to_csv()`：`freq_hz` + 各参数实/虚部列（<10 端口为 `s11_re,s11_im`，
+  ≥10 端口自动采用下划线消歧 `s1_11_re,s1_11_im` / `s11_1_re,s11_1_im`）。
+- `Network::to_json()`：`{ports, z0, reference_impedances, kind, points:[{freq_hz, matrix}], noise:[...]}`。
 - `Network::summary()`：人类可读报告（频段、RL/IL/VSWR 表）。
 - `Network::smith_chart_csv()`：Smith 圆图轨迹数据
   `freq_hz,gamma_re,gamma_im,zin_re,zin_im,znorm_re,znorm_im`。
@@ -254,9 +271,10 @@ Touchstone 2.0 关键字行（支持 N 端口，含 `[Number of Ports] > 2` 的 
 
 ```bash
 moon run cmd/main                          # 内嵌 demo
-moon run cmd/main -- path/to/file.s2p      # 读取真实文件并出报告
-moon run cmd/main -- path/to/file.s1p
+moon run cmd/main -- path/to/file.s2p      # 读取 .s1p/.s2p/.s4p/.s5p/.s8p 等任意 .sNp
+moon run cmd/main -- path/to/file.ts       # 读取 Touchstone 2.0 .ts 文件
+moon run cmd/main -- --help                # 查看用法
 ```
 
-文件模式打印 summary、CSV 导出与 Smith 圆图 CSV；文件不可读或解析失败
-时打印错误并以非零码退出。
+文件模式打印 summary、CSV 导出与 Smith 圆图 CSV；未知扩展名、文件不可读或
+解析失败时打印错误并以非零码退出（不静默回退到 demo）。

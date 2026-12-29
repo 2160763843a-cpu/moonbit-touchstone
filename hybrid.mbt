@@ -2,10 +2,10 @@
 /// Check that a matrix has the 2x2 shape required by two-port parameter
 /// conversions.
 fn is_two_by_two(matrix : Array[Array[Complex]]) -> Bool {
-  match (matrix.get(0), matrix.get(1)) {
-    (Some(row0), Some(row1)) => row0.length() == 2 && row1.length() == 2
-    _ => false
+  if matrix.length() != 2 {
+    return false
   }
+  matrix[0].length() == 2 && matrix[1].length() == 2
 }
 
 ///|

@@ -251,20 +251,24 @@ pub fn Network::cascade(
     Err(e) => return Err(e)
   }
   let matrices : Array[Array[Array[Complex]]] = []
+  let one = Complex::one()
   for i in 0..<left.point_count() {
-    let abcd_left = match s_to_abcd(left.matrices[i], left.z0) {
-      Ok(v) => v
-      Err(m) => return Err("cascade failed at point \{i}: \{m}")
+    // Redheffer star product in the S domain: stays well-defined even
+    // when S21 = 0 (open switches, isolators, transmission zeros), failing
+    // only when the internal reflection loop is singular (1 - S22_A*S11_B = 0).
+    let a = left.matrices[i]
+    let b = right.matrices[i]
+    let denom = one - a[1][1] * b[0][0]
+    if denom.abs() <= 1.0e-12 {
+      return Err(
+        "cascade failed at point \{i}: singular internal reflection (1 - S22_left * S11_right = 0)",
+      )
     }
-    let abcd_right = match s_to_abcd(right.matrices[i], right.z0) {
-      Ok(v) => v
-      Err(m) => return Err("cascade failed at point \{i}: \{m}")
-    }
-    let combined = matrix_mul(abcd_left, abcd_right)
-    match abcd_to_s(combined, left.z0) {
-      Ok(v) => matrices.push(v)
-      Err(m) => return Err("cascade failed at point \{i}: \{m}")
-    }
+    let s11 = a[0][0] + a[0][1] * b[0][0] * a[1][0] / denom
+    let s12 = a[0][1] * b[0][1] / denom
+    let s21 = b[1][0] * a[1][0] / denom
+    let s22 = b[1][1] + b[1][0] * a[1][1] * b[0][1] / denom
+    matrices.push([[s11, s12], [s21, s22]])
   }
   Ok({
     ports: 2,
@@ -282,10 +286,11 @@ pub fn Network::cascade(
 /// returning S parameters at the new impedance. The physical network is
 /// unchanged; only the wave definition changes. For example a 100 ohm
 /// load has S11 = 1/3 in a 50 ohm system and S11 = 0 renormalized to
-/// 100 ohms. 1-port and 2-port networks keep their specialized paths
-/// (2-port via ABCD); 3+ port networks use the matrix formula
+/// 100 ohms. Uses the general N-port matrix formula
 /// `S' = (S - Gamma I)(I - Gamma S)^-1` with
-/// `Gamma = (new_z0 - old_z0)/(new_z0 + old_z0)`.
+/// `Gamma = (new_z0 - old_z0)/(new_z0 + old_z0)` uniformly for all
+/// port counts `N >= 1` (including 1-port opens and 2-port networks with
+/// `S21 = 0`).
 pub fn Network::renormalize(
   self : Network,
   new_z0 : Double,
@@ -305,33 +310,14 @@ pub fn Network::renormalize(
   }
   let matrices : Array[Array[Array[Complex]]] = []
   let gamma = (new_z0 - s_network.z0) / (new_z0 + s_network.z0)
+  let n = s_network.ports
+  let identity = identity_matrix(n)
+  let gamma_identity = matrix_scale(identity, gamma)
   for i, matrix in s_network.matrices {
-    let converted_result = if self.ports >= 3 {
-      // General N-port renormalization matrix formula.
-      let n = s_network.ports
-      let identity = identity_matrix(n)
-      let numerator = matrix_sub(matrix, matrix_scale(identity, gamma))
-      let denominator = matrix_sub(identity, matrix_scale(matrix, gamma))
-      match matrix_inverse(denominator) {
-        Ok(inv) => Ok(matrix_mul(numerator, inv))
-        Err(m) => Err("N-port renormalization matrix is singular: \{m}")
-      }
-    } else if self.ports == 2 {
-      // Via ABCD, which stays well-defined for an ideal through
-      // connection where the Z matrix does not exist.
-      match s_to_abcd(matrix, s_network.z0) {
-        Ok(abcd) => abcd_to_s(abcd, new_z0)
-        Err(m) => Err(m)
-      }
-    } else {
-      // 1-port: recover the load impedance, then re-reference it.
-      match convert_matrix(matrix, S, Z, s_network.z0) {
-        Ok(z_matrix) => convert_matrix(z_matrix, Z, S, new_z0)
-        Err(m) => Err(m)
-      }
-    }
-    let converted = match converted_result {
-      Ok(v) => v
+    let numerator = matrix_sub(matrix, gamma_identity)
+    let denominator = matrix_sub(identity, matrix_scale(matrix, gamma))
+    let converted = match matrix_inverse(denominator) {
+      Ok(inv) => matrix_mul(numerator, inv)
       Err(m) => return Err("renormalize failed at point \{i}: \{m}")
     }
     matrices.push(converted)
@@ -417,11 +403,25 @@ fn matrix_inverse(
   if n == 0 {
     return Err("matrix must be a non-empty square matrix")
   }
+  let mut max_entry = 0.0
   for row in a {
     if row.length() != n {
       return Err("matrix must be square with equal row lengths (ragged matrix)")
     }
+    for value in row {
+      let mag = value.abs()
+      if !mag.is_finite() {
+        return Err("matrix entries must be finite")
+      }
+      if mag > max_entry {
+        max_entry = mag
+      }
+    }
   }
+  if max_entry == 0.0 {
+    return Err("matrix is singular and cannot be inverted")
+  }
+  let pivot_tol = max_entry * 1.0e-12
   // Augmented matrix [a | I], mutated in place.
   let aug : Array[Array[Complex]] = Array::makei(n, fn(i) {
     Array::makei(2 * n, fn(j) {
@@ -445,7 +445,7 @@ fn matrix_inverse(
         pivot_abs = candidate
       }
     }
-    if pivot_abs < 1.0e-300 {
+    if pivot_abs <= pivot_tol {
       return Err("matrix is singular and cannot be inverted")
     }
     if pivot != col {

@@ -88,11 +88,22 @@ pub fn Complex::arg_deg(self : Complex) -> Double {
 }
 
 ///|
-/// Reciprocal `1 / z`. For `z == 0` the components are NaN
-/// (0/0 under IEEE 754 division; no panic).
+/// Reciprocal `1 / z` computed via Smith's scaling formula to avoid
+/// spurious overflow or underflow of `re^2 + im^2`. For `z == 0` the
+/// components are NaN (no panic).
 pub fn Complex::reciprocal(self : Complex) -> Complex {
-  let d = self.abs_sq()
-  { re: self.re / d, im: -self.im / d, }
+  if self.re == 0.0 && self.im == 0.0 {
+    return { re: 0.0 / 0.0, im: 0.0 / 0.0, }
+  }
+  if self.re.abs() >= self.im.abs() {
+    let r = self.im / self.re
+    let d = self.re + self.im * r
+    { re: 1.0 / d, im: -r / d, }
+  } else {
+    let r = self.re / self.im
+    let d = self.im + self.re * r
+    { re: r / d, im: -1.0 / d, }
+  }
 }
 
 ///|
@@ -138,7 +149,18 @@ pub impl Mul for Complex with fn mul(self : Complex, other : Complex) -> Complex
 
 ///|
 pub impl Div for Complex with fn div(self : Complex, other : Complex) -> Complex {
-  self * other.reciprocal()
+  if other.re == 0.0 && other.im == 0.0 {
+    return { re: 0.0 / 0.0, im: 0.0 / 0.0, }
+  }
+  if other.re.abs() >= other.im.abs() {
+    let r = other.im / other.re
+    let d = other.re + other.im * r
+    { re: (self.re + self.im * r) / d, im: (self.im - self.re * r) / d, }
+  } else {
+    let r = other.re / other.im
+    let d = other.im + other.re * r
+    { re: (self.re * r + self.im) / d, im: (self.im * r - self.re) / d, }
+  }
 }
 
 ///|

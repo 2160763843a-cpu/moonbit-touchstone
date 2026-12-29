@@ -38,6 +38,11 @@ pub fn FreqUnit::scale(self : FreqUnit) -> Double {
 /// frequency point. 1-port files write `S11`; 2-port networks use the
 /// special order `11 21 12 22` required by the specification; 3+ port
 /// networks write the N*N matrix row-major, matching the parser.
+/// Non-S parameters (`Y`/`Z`/`H`/`G`) are normalized by `z0` per the
+/// Touchstone 1.0 specification. For 2-port networks with noise data
+/// starting at or below the last network frequency, trailing Touchstone
+/// 1.0 noise rows (`freq nf_min_db |gamma_opt| angle_deg rn_normalized`)
+/// are appended.
 ///
 /// In `DB` format a zero magnitude is written as `-300` dB (the true
 /// value is negative infinity, which Touchstone cannot represent);
@@ -57,12 +62,63 @@ pub fn Network::to_touchstone(
     // File order: 1-port [11]; 2-port [11, 21, 12, 22]; 3+ ports row-major.
     let order = touchstone_data_order(self.ports)
     for (row, col) in order {
-      let (a, b) = complex_to_pair(matrix[row][col], format)
+      let entry = normalize_v1_entry(
+        matrix[row][col],
+        self.kind,
+        row,
+        col,
+        self.z0,
+      )
+      let (a, b) = complex_to_pair(entry, format)
       builder.write_string("  \{format_number(a)} \{format_number(b)}")
     }
     builder.write_string("\n")
   }
+  if self.ports == 2 &&
+    self.noise.length() > 0 &&
+    self.freqs.length() > 0 &&
+    self.noise[0].freq <= self.freqs[self.freqs.length() - 1] {
+    for row in self.noise {
+      let gamma_mag = row.gamma_opt.abs()
+      let gamma_angle = row.gamma_opt.arg_deg()
+      builder.write_string(
+        "\{format_number(row.freq / scale)} \{format_number(row.nf_min_db)} \{format_number(gamma_mag)} \{format_number(gamma_angle)} \{format_number(row.rn_normalized)}\n",
+      )
+    }
+  }
   builder.to_string()
+}
+
+///|
+/// Normalize physical Y/Z/H/G entries by `z0` for Touchstone 1.0 output.
+fn normalize_v1_entry(
+  value : Complex,
+  kind : ParamKind,
+  row : Int32,
+  col : Int32,
+  z0 : Double,
+) -> Complex {
+  match kind {
+    S => value
+    Z => value.div_real(z0)
+    Y => value.scale(z0)
+    H =>
+      if row == 0 && col == 0 {
+        value.div_real(z0)
+      } else if row == 1 && col == 1 {
+        value.scale(z0)
+      } else {
+        value
+      }
+    G =>
+      if row == 0 && col == 0 {
+        value.scale(z0)
+      } else if row == 1 && col == 1 {
+        value.div_real(z0)
+      } else {
+        value
+      }
+  }
 }
 
 ///|

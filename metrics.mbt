@@ -107,34 +107,55 @@ pub fn Network::group_delay_at(
   if self.ports != 2 {
     return Err("group delay requires a 2-port network")
   }
-  let count = self.point_count()
+  let s = match self.to_s() {
+    Ok(v) => v
+    Err(e) => return Err(e)
+  }
+  group_delay_on_s(s, index)
+}
+
+///|
+fn group_delay_on_s(s : Network, index : Int32) -> Result[Double, String] {
+  let count = s.point_count()
   if count < 2 {
     return Err("group delay requires at least 2 frequency points")
   }
   if index < 0 || index >= count {
     return Err("frequency point index \{index} out of range")
   }
-  let s = match self.to_s() {
-    Ok(v) => v
-    Err(e) => return Err(e)
+  if index == 0 || index == count - 1 {
+    let (lo, hi) = if index == 0 { (0, 1) } else { (count - 2, count - 1) }
+    let s21_lo = s.matrices[lo][1][0]
+    let s21_hi = s.matrices[hi][1][0]
+    if s21_lo.abs() < 1.0e-300 || s21_hi.abs() < 1.0e-300 {
+      return Err(
+        "group delay is undefined when S21 is zero at points \{lo} or \{hi}",
+      )
+    }
+    let delta_phase = wrap_angle(s21_hi.arg() - s21_lo.arg())
+    let delta_omega = 2.0 * PI * (s.freqs[hi] - s.freqs[lo])
+    if delta_omega == 0.0 {
+      return Err("duplicate frequency points: group delay is undefined")
+    }
+    return Ok(-delta_phase / delta_omega)
   }
-  let (lo, hi) = if index == 0 {
-    (0, 1)
-  } else if index == count - 1 {
-    (count - 2, count - 1)
-  } else {
-    (index - 1, index + 1)
-  }
+  let lo = index - 1
+  let hi = index + 1
   let s21_lo = s.matrices[lo][1][0]
+  let s21_mid = s.matrices[index][1][0]
   let s21_hi = s.matrices[hi][1][0]
-  if s21_lo.abs() < 1.0e-300 || s21_hi.abs() < 1.0e-300 {
-    return Err(
-      "group delay is undefined when S21 is zero at points \{lo} or \{hi}",
-    )
+  if s21_lo.abs() < 1.0e-300 ||
+    s21_mid.abs() < 1.0e-300 ||
+    s21_hi.abs() < 1.0e-300 {
+    return Err("group delay is undefined when S21 is zero near point \{index}")
   }
+  // Unwrap each adjacent step separately into (-pi, pi] so per-step phase
+  // shifts between 90 and 180 degrees do not alias across the 2-step span.
   let phase_lo = s21_lo.arg()
+  let phase_mid = s21_mid.arg()
   let phase_hi = s21_hi.arg()
-  let delta_phase = wrap_angle(phase_hi - phase_lo)
+  let delta_phase = wrap_angle(phase_mid - phase_lo) +
+    wrap_angle(phase_hi - phase_mid)
   let delta_omega = 2.0 * PI * (s.freqs[hi] - s.freqs[lo])
   if delta_omega == 0.0 {
     return Err("duplicate frequency points: group delay is undefined")
@@ -146,9 +167,16 @@ pub fn Network::group_delay_at(
 /// Group delay in seconds at every frequency point; see
 /// `group_delay_at` for the approximation used.
 pub fn Network::group_delays(self : Network) -> Result[Array[Double], String] {
+  if self.ports != 2 {
+    return Err("group delay requires a 2-port network")
+  }
+  let s = match self.to_s() {
+    Ok(v) => v
+    Err(e) => return Err(e)
+  }
   let result : Array[Double] = []
-  for i in 0..<self.point_count() {
-    match self.group_delay_at(i) {
+  for i in 0..<s.point_count() {
+    match group_delay_on_s(s, i) {
       Ok(v) => result.push(v)
       Err(e) => return Err(e)
     }

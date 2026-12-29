@@ -25,6 +25,11 @@ pub fn TimeDomainResponse::to_csv(self : TimeDomainResponse) -> String {
 }
 
 ///|
+/// Hard upper bound on FFT size for `inverse_fft` and `time_domain_response`,
+/// preventing `Int32` overflow and unbounded memory allocation.
+pub const MAX_FFT_SIZE : Int32 = 65536
+
+///|
 /// Check whether `n` is a positive power of two.
 fn is_power_of_two(n : Int32) -> Bool {
   if n <= 0 {
@@ -38,40 +43,60 @@ fn is_power_of_two(n : Int32) -> Bool {
 }
 
 ///|
-/// Recursive radix-2 inverse FFT (positive exponent). Input length must
-/// be a power of two; no 1/N scaling is applied here.
-fn inverse_fft_recursive(values : Array[Complex]) -> Array[Complex] {
+/// Iterative in-place radix-2 inverse FFT (positive exponent, unscaled).
+/// Input length must be a positive power of two.
+fn inverse_fft_iterative(values : Array[Complex]) -> Array[Complex] {
   let n = values.length()
-  if n == 1 {
-    return values
+  let buf : Array[Complex] = Array::makei(n, fn(i) { values[i] })
+  // Bit-reversal permutation.
+  let mut j = 0
+  for i in 1..<n {
+    let mut bit = n / 2
+    while j >= bit {
+      j -= bit
+      bit /= 2
+    }
+    j += bit
+    if i < j {
+      let tmp = buf[i]
+      buf[i] = buf[j]
+      buf[j] = tmp
+    }
   }
-  let half = n / 2
-  let even : Array[Complex] = Array::makei(half, fn(i) { values[2 * i] })
-  let odd : Array[Complex] = Array::makei(half, fn(i) { values[2 * i + 1] })
-  let even_t = inverse_fft_recursive(even)
-  let odd_t = inverse_fft_recursive(odd)
-  let result : Array[Complex] = Array::makei(n, fn(_) { Complex::zero() })
-  for k in 0..<half {
-    let angle = 2.0 * PI * k.to_double() / n.to_double()
-    let twiddle = Complex::from_polar(1.0, angle)
-    let t = twiddle * odd_t[k]
-    result[k] = even_t[k] + t
-    result[k + half] = even_t[k] - t
+  let mut len = 2
+  while len <= n {
+    let half = len / 2
+    let step_angle = 2.0 * PI / len.to_double()
+    let mut start = 0
+    while start < n {
+      for k in 0..<half {
+        let twiddle = Complex::from_polar(1.0, step_angle * k.to_double())
+        let u = buf[start + k]
+        let v = twiddle * buf[start + k + half]
+        buf[start + k] = u + v
+        buf[start + k + half] = u - v
+      }
+      start += len
+    }
+    len *= 2
   }
-  result
+  buf
 }
 
 ///|
 /// Inverse discrete Fourier transform of a complex spectrum:
 /// `x[n] = (1/N) * sum_k X[k] * exp(+j*2*pi*k*n/N)`.
-/// Only power-of-two lengths are supported; returns an error for other
-/// lengths.
+/// Only power-of-two lengths up to `MAX_FFT_SIZE` are supported; returns
+/// an error for other lengths.
 pub fn inverse_fft(spectrum : Array[Complex]) -> Result[Array[Complex], String] {
   let n = spectrum.length()
   if !is_power_of_two(n) {
     return Err("inverse FFT length must be a positive power of two, got \{n}")
   }
-  let transformed = inverse_fft_recursive(spectrum)
+  if n > MAX_FFT_SIZE {
+    return Err("inverse FFT length \{n} exceeds maximum \{MAX_FFT_SIZE}")
+  }
+  let transformed = inverse_fft_iterative(spectrum)
   let inv_n = 1.0 / n.to_double()
   Ok(Array::makei(n, fn(i) { transformed[i].scale(inv_n) }))
 }
@@ -142,6 +167,12 @@ pub fn Network::time_domain_response(
     return Err("frequency step must be positive and finite")
   }
   let ratio = f_max / step
+  let max_k = (MAX_FFT_SIZE - 1) / 2
+  if !ratio.is_finite() || ratio > max_k.to_double() + 1.0e-9 {
+    return Err(
+      "time-domain FFT size would exceed maximum \{MAX_FFT_SIZE} (f_max/freq_step_hz = \{ratio}); use a larger freq_step_hz",
+    )
+  }
   let k_max = if (ratio - ratio.round()).abs() < 1.0e-9 {
     ratio.round().to_int()
   } else {
@@ -149,6 +180,11 @@ pub fn Network::time_domain_response(
   }
   if k_max < 1 {
     return Err("frequency grid has no positive-frequency points")
+  }
+  if 2 * k_max + 1 > MAX_FFT_SIZE {
+    return Err(
+      "time-domain FFT size would exceed maximum \{MAX_FFT_SIZE}; use a larger freq_step_hz",
+    )
   }
   let mut n = 1
   while n < 2 * k_max + 1 {

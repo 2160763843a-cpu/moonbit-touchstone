@@ -2,11 +2,14 @@
 /// A stability circle in the complex reflection-coefficient plane:
 /// `|gamma - center| = radius`. For the input circle `gamma` is the source
 /// reflection coefficient `Gamma_S`; for the output circle it is the load
-/// reflection coefficient `Gamma_L`.
+/// reflection coefficient `Gamma_L`. `stable_inside` is `true` when the
+/// stable region lies inside the circle (`|gamma - center| < radius`) and
+/// `false` when the stable region lies outside (`|gamma - center| > radius`).
 #derive(Debug)
 pub(all) struct StabilityCircle {
   center : Complex
   radius : Double
+  stable_inside : Bool
 }
 
 ///|
@@ -50,7 +53,7 @@ pub fn input_stability_circle(
   }
   let center = (s11 - delta * s22.conj()).conj().div_real(denom)
   let radius = (s12 * s21).abs() / denom.abs()
-  Ok({ center, radius, })
+  Ok({ center, radius, stable_inside: denom < 0.0, })
 }
 
 ///|
@@ -83,7 +86,7 @@ pub fn output_stability_circle(
   }
   let center = (s22 - delta * s11.conj()).conj().div_real(denom)
   let radius = (s12 * s21).abs() / denom.abs()
-  Ok({ center, radius, })
+  Ok({ center, radius, stable_inside: denom < 0.0, })
 }
 
 ///|

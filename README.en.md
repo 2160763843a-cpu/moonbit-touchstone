@@ -24,19 +24,23 @@ or automated acceptance checks in toolchains.
   S/Y/Z/H/G, RI/MA/DB), `!` comments, continuation across lines, frequencies
   normalized to Hz. 1-port files read `S11`; 2-port files preserve the
   standard `11 21 12 22` order; 3+ port files are read as an N×N matrix
-  row-major across lines. Convenience entries `parse_s3p` / `parse_s4p` and
-  arbitrary-N `parse_touchstone(text, ports)` are provided. Touchstone 2.0
-  keyword lines support `[Version]`, `[Number of Ports]`,
+  row-major across lines. Convenience entries `parse_s3p` / `parse_s4p`,
+  arbitrary-N `parse_touchstone(text, ports)` and multi-line-aware
+  `parse_touchstone_auto` are provided. Touchstone 1.0 `Y`/`Z`/`H`/`G`
+  parameters are automatically un-normalized by `R` into physical units and
+  trailing 2-port v1.0 noise blocks (normalized `Rn/R`, triggered when
+  frequency drops to `<=` the previous frequency) are supported; Touchstone
+  2.0 keeps physical units for `Y`/`Z`/`H`/`G` and `[Noise Data]` `Rn` (ohms).
+  Touchstone 2.0 keyword lines support `[Version]`, `[Number of Ports]`,
   `[Number of Frequencies]`, `[Reference]` (overrides option-line `R`,
   supports per-port real reference impedances stored in
   `Network.reference_impedances` and preserved by v2 writing),
   `[Matrix Format]` (`Full` / `Lower` / `Upper`; triangular formats are
   row-wise including the diagonal and reconstruct symmetry),
   `[Two-Port Data Order]` (`21_12` / `12_21`),
-  `[Network Data]`, `[Noise Data]` (parsed as noise parameters), information
-  section skipping and `[End]`; declared port and frequency counts are
-  checked against the data. Parse errors return line-numbered `Err` values
-  and never panic.
+  `[Network Data]`, `[Noise Data]`, information section skipping and `[End]`;
+  declared port and frequency counts are checked against the data. Parse
+  errors return line-numbered `Err` values and never panic.
 - **Complex numbers** `Complex`: overloaded `+ - * /` and unary `-`,
   magnitude, phase, polar constructors.
 - **Data model** `Network { ports, z0, kind, freqs, matrices, noise,
@@ -78,24 +82,30 @@ or automated acceptance checks in toolchains.
   `available_gain_db_at`.
 - **Stability circles**: `input_stability_circle` /
   `output_stability_circle` / `stability_circles` and
-  `Network::stability_circles_at(index)` return centers and radii.
+  `Network::stability_circles_at(index)` return centers, radii and
+  `stable_inside` (whether the stable region lies inside or outside the
+  circle).
 - **Gain circles**: `available_gain_circle` / `power_gain_circle` and
   `Network::available_gain_circle_at` / `power_gain_circle_at(index,
   target_gain_db)` return `GainCircle { center, radius }` for a target gain
   in dB.
 - **Time-domain response**: `Network::time_domain_response(row~, col~,
   freq_step_hz?)` resamples nonuniform sweeps onto a uniform grid,
-  conjugate-completes negative frequencies and runs an IFFT to return
-  `TimeDomainResponse { dt, times, impulse, step }`;
+  conjugate-completes negative frequencies and runs an iterative radix-2
+  IFFT to return `TimeDomainResponse { dt, times, impulse, step }`;
   `TimeDomainResponse::to_csv()` exports `time_s,impulse,step`.
-- **Robustness**: public matrix functions return explicit errors for ragged
-  or empty matrices instead of panicking; `group_delay` has defined error
-  behavior when S21 = 0; parser input limits are explicit: ports ≤ 32,
+- **Robustness**: public matrix functions return explicit errors for
+  non-square, ragged or empty matrices instead of panicking; complex
+  division/reciprocal use Smith's scaling formula to avoid overflow and
+  underflow, and matrix inversion uses a relative singularity threshold;
+  `group_delay` unwraps adjacent steps separately and returns a clear error
+  when S21 = 0; hard input and compute limits are enforced: ports ≤ 32,
   frequencies/noise points ≤ 1,000,000, line length ≤ 65,536 characters,
-  with clear errors when exceeded.
-- **Export**: CSV strings, JSON strings, human-readable summary reports,
-  Smith-chart trajectory CSV (gamma trace + input impedance + normalized
-  impedance) and time-domain CSV.
+  FFT size ≤ 65,536 (`MAX_FFT_SIZE`).
+- **Export**: CSV strings (underscore-disambiguated column names for 10+
+  ports), JSON strings (preserving per-port `reference_impedances` and
+  `noise`), human-readable summary reports, Smith-chart trajectory CSV
+  (gamma trace + input impedance + normalized impedance) and time-domain CSV.
 
 ## Quick start
 
@@ -223,14 +233,18 @@ all-target tests on Ubuntu / macOS / Windows.
 
 ## Independent numerical validation
 
-`tools/reference_check.py` computes independent NumPy reference values for
-S→Z, S→Y, cascade and 50→75 Ω renormalization on the same 1 GHz complex
-2-port networks and writes them to `evidence/reference.json` (NumPy is used
-as the fallback because scikit-rf is not installed in this environment; the
-actual engine is recorded in the JSON). MoonBit tests assert element-wise
-equality within an absolute tolerance of **1e-9**. See
-[docs/VALIDATION.md](docs/VALIDATION.md) for the method and reproduction
-command. The suite currently has **78** passing tests.
+`tools/reference_check.py` uses `skrf.Network` when `scikit-rf` is installed
+and otherwise falls back to NumPy analytic formulas, recording the actual
+engine honestly in `evidence/reference.json` (`engine` and `scikit_rf_used`).
+MoonBit tests assert element-wise equality within an absolute tolerance of
+**1e-9**. See [docs/VALIDATION.md](docs/VALIDATION.md) for the method and
+reproduction command. The suite currently has **91** passing tests.
+
+## Roadmap
+
+- Magnitude/phase SVG plot export
+- Touchstone 2.0 `[Mixed-Mode Order]` and configurable 4-port differential port pairing
+- Magnitude/unwrapped-phase interpolation and time-domain windowing / DC extrapolation options
 
 ## License
 

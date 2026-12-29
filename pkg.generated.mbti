@@ -6,6 +6,8 @@ import {
 }
 
 // Values
+pub const MAX_FFT_SIZE : Int32 = 65536
+
 pub const MAX_FREQUENCIES : Int32 = 1000000
 
 pub const MAX_LINE_LENGTH : Int32 = 65536
@@ -259,6 +261,7 @@ pub(all) struct Stability {
 pub(all) struct StabilityCircle {
   center : Complex
   radius : Double
+  stable_inside : Bool
 }
 
 #derive(@debug.Debug)

@@ -31,15 +31,19 @@ pub fn ParamKind::name(self : ParamKind) -> String {
 }
 
 ///|
-/// One row of Touchstone noise parameters for a 2-port device, as found
-/// in a Touchstone 2.0 `[Noise Data]` section.
+/// One row of Touchstone noise parameters for a 2-port device, parsed
+/// either from a Touchstone 1.0 trailing noise block or a Touchstone 2.0
+/// `[Noise Data]` section.
 ///
 /// - `freq`: frequency in Hz.
 /// - `nf_min_db`: minimum noise figure in dB.
 /// - `gamma_opt`: optimum source reflection coefficient (magnitude and
 ///   angle in the file, stored here as a complex value).
 /// - `rn_normalized`: equivalent noise resistance normalized to the
-///   reference impedance (`Rn / z0`), as stored in the file.
+///   reference impedance (`Rn / z0`). Touchstone 1.0 files already store
+///   `Rn / R`; Touchstone 2.0 `[Noise Data]` stores physical `Rn` in ohms
+///   and is normalized by `z0` on parse (and converted back to ohms by
+///   `to_touchstone_v2`).
 #derive(Debug)
 pub(all) struct NoiseParams {
   freq : Double
@@ -56,7 +60,8 @@ pub(all) struct NoiseParams {
 ///   Touchstone files are supported).
 /// - `z0`: nominal reference impedance in ohms (port 1 reference; equal to
 ///   every entry of `reference_impedances` for the common case).
-/// - `kind`: whether `matrices` holds S, Y or Z parameters.
+/// - `kind`: whether `matrices` holds S, Y, Z, H or G parameters (stored
+///   in physical units: ohms/siemens for Z/Y/H/G).
 /// - `reference_impedances`: per-port reference impedances in ohms. Files
 ///   without a Touchstone 2.0 `[Reference]` line store `z0` repeated for
 ///   each port; `[Reference]` values (including differing per-port

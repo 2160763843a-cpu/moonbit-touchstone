@@ -6,9 +6,10 @@
 
 - 参考值生成脚本：`tools/reference_check.py`
 - 生成结果：`evidence/reference.json`
-- 参考实现：本环境未安装 scikit-rf（Python 导入 `skrf` 报
-  `ModuleNotFoundError`，脚本会尝试导入并在 JSON 的 `engine` 字段记录实际
-  使用的引擎），因此按约定使用 **NumPy 手算标准公式**。环境：Python 3.9.13，
+- 参考实现：若环境已安装 `scikit-rf`，脚本会真正调用 `skrf.Network` 计算并
+  标记 `scikit_rf_used: true`；本环境未安装 `scikit-rf`，脚本回退到 **NumPy
+  手算标准公式**并如实记录 `engine: "numpy 2.0.2 (analytic formulas;
+  scikit-rf not installed)"` 与 `scikit_rf_used: false`。环境：Python 3.9.13，
   NumPy 2.0.2。
 - 被测网络：同一组 1 GHz、参考阻抗 50 Ω 的复数 2 端口 S 参数矩阵 A、B：
 
@@ -35,8 +36,8 @@
 `moonbit-touchstone_test.mbt`）构造与脚本完全相同的 A、B `Network`，调用：
 
 - `Network::to_z` / `Network::to_y`（S/Y/Z 矩阵转换）
-- `Network::cascade`（2 端口 ABCD 级联路径）
-- `Network::renormalize`（2 端口 ABCD 重归一化路径）
+- `Network::cascade`（2 端口 Redheffer 星积级联路径）
+- `Network::renormalize`（通用 N 端口矩阵公式重归一化路径）
 
 并将 7 个结果矩阵的每个复数元素与 `evidence/reference.json` 中的参考值逐项
 比较，绝对容差为 **1e-9**（同时逐元素校验实部与虚部）。该测试也验证了
@@ -45,16 +46,18 @@ MoonBit 实现与 NumPy 独立公式在 S↔Z/Y、级联、重归一化路径上
 ## 结果
 
 - `python tools/reference_check.py` 成功生成 `evidence/reference.json`
-  （engine: `numpy 2.0.2 (scikit-rf not installed)`）。
-- `moon test --deny-warn`：**78 个测试全部通过，failed: 0**；
+  （engine: `numpy 2.0.2 (analytic formulas; scikit-rf not installed)`，
+  `scikit_rf_used: false`）。
+- `moon test --deny-warn`：**91 个测试全部通过，failed: 0**；
   独立参考值断言全部在 1e-9 容差内通过。
-- 三角矩阵（`[Matrix Format] Lower/Upper`）、输入上限校验等新增测试也全部
-  通过，原有 75 个测试无回归。
+- 新增复数增益圆共轭、Touchstone 1.0/2.0 归一化与噪声语义、FFT 上限、
+  Smith 复数除法、Redheffer 级联、通用重归一化、多行自动端口推断与 CLI 校验等
+  全部测试通过，原有行为无回归。
 
 ## 复现
 
 ```bash
-cd touchstone
+cd moonbit-touchstone
 python tools/reference_check.py   # 重新生成 evidence/reference.json
 moon test --deny-warn
 ```

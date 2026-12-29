@@ -19,9 +19,10 @@ import numpy as np
 
 try:  # pragma: no cover - optional cross-check library
     import skrf as rf  # type: ignore
-    ENGINE = f"scikit-rf {rf.__version__}"
-except Exception:  # scikit-rf is not installed in this environment
-    ENGINE = f"numpy {np.__version__} (scikit-rf not installed)"
+    HAS_SKRF = True
+except Exception:
+    rf = None
+    HAS_SKRF = False
 
 
 def mat_to_json(m):
@@ -98,20 +99,43 @@ def main():
         dtype=complex,
     )
 
-    results = {
-        "a_to_z": s_to_z(s_a, z0),
-        "a_to_y": s_to_y(s_a, z0),
-        "b_to_z": s_to_z(s_b, z0),
-        "b_to_y": s_to_y(s_b, z0),
-        "a_cascade_b": cascade(s_a, s_b, z0),
-        "a_renormalize_75": renormalize(s_a, z0, new_z0),
-        "b_renormalize_75": renormalize(s_b, z0, new_z0),
-    }
+    if HAS_SKRF:
+        freq = rf.Frequency.from_f([freq_hz], unit="Hz")
+        net_a = rf.Network(frequency=freq, s=s_a[np.newaxis, :, :], z0=z0)
+        net_b = rf.Network(frequency=freq, s=s_b[np.newaxis, :, :], z0=z0)
+        net_a_75 = net_a.copy()
+        net_a_75.renormalize(new_z0)
+        net_b_75 = net_b.copy()
+        net_b_75.renormalize(new_z0)
+        results = {
+            "a_to_z": net_a.z[0],
+            "a_to_y": net_a.y[0],
+            "b_to_z": net_b.z[0],
+            "b_to_y": net_b.y[0],
+            "a_cascade_b": (net_a ** net_b).s[0],
+            "a_renormalize_75": net_a_75.s[0],
+            "b_renormalize_75": net_b_75.s[0],
+        }
+        engine = f"scikit-rf {rf.__version__}"
+        skrf_used = True
+    else:
+        results = {
+            "a_to_z": s_to_z(s_a, z0),
+            "a_to_y": s_to_y(s_a, z0),
+            "b_to_z": s_to_z(s_b, z0),
+            "b_to_y": s_to_y(s_b, z0),
+            "a_cascade_b": cascade(s_a, s_b, z0),
+            "a_renormalize_75": renormalize(s_a, z0, new_z0),
+            "b_renormalize_75": renormalize(s_b, z0, new_z0),
+        }
+        engine = f"numpy {np.__version__} (analytic formulas; scikit-rf not installed)"
+        skrf_used = False
 
     payload = {
-        "description": "Independent NumPy reference values for moonbit-touchstone validation",
-        "engine": ENGINE,
-        "scikit_rf_available": not ENGINE.startswith("numpy"),
+        "description": "Independent reference values for moonbit-touchstone validation",
+        "engine": engine,
+        "scikit_rf_available": HAS_SKRF,
+        "scikit_rf_used": skrf_used,
         "frequency_hz": freq_hz,
         "z0": z0,
         "new_z0": new_z0,
@@ -128,7 +152,7 @@ def main():
         json.dump(payload, f, indent=2, sort_keys=True)
         f.write("\n")
     print(f"wrote {out_path}")
-    print(f"engine: {ENGINE}")
+    print(f"engine: {engine}")
 
 
 if __name__ == "__main__":
