@@ -1924,3 +1924,291 @@ test "Touchstone 2.0 per-port [Reference] parses and is preserved by v2" {
   assert_true(network.cascade(resistor) is Err(_))
   assert_true(network.to_touchstone_v2().contains("[Reference] 50 75\n"))
 }
+
+///|
+fn make_s21_network(
+  freqs : Array[Double],
+  s21s : Array[@moonbit-touchstone.Complex],
+) -> @moonbit-touchstone.Network {
+  let z = c(0.0, 0.0)
+  let matrices : Array[Array[Array[@moonbit-touchstone.Complex]]] = []
+  for s21 in s21s {
+    matrices.push([[z, z], [s21, z]])
+  }
+  {
+    ports: 2,
+    z0: 50.0,
+    kind: @moonbit-touchstone.ParamKind::S,
+    freqs,
+    matrices,
+    noise: [],
+    reference_impedances: [50.0, 50.0],
+  }
+}
+
+///|
+test "time-domain response peaks at delay and at t=0 for ideal through" {
+  // 21 uniform points 0..2 GHz, step 0.1 GHz; N = 64, dt = 0.15625 ns.
+  let freqs : Array[Double] = []
+  let delayed : Array[@moonbit-touchstone.Complex] = []
+  let through : Array[@moonbit-touchstone.Complex] = []
+  for k in 0..<21 {
+    let f = k.to_double() * 0.1e9
+    freqs.push(f)
+    let phase = -2.0 * 3.141592653589793 * f * 1.0e-9
+    delayed.push(@moonbit-touchstone.Complex::from_polar(1.0, phase))
+    through.push(c(1.0, 0.0))
+  }
+  let delay_network = make_s21_network(freqs, delayed)
+  let delay_response = match delay_network.time_domain_response(row=1, col=0) {
+    Ok(v) => v
+    Err(message) => fail(message)
+  }
+  let mut peak_index = 0
+  let mut peak_abs = -1.0
+  for i, value in delay_response.impulse {
+    if value.abs() > peak_abs {
+      peak_abs = value.abs()
+      peak_index = i
+    }
+  }
+  assert_true(peak_abs > 0.1)
+  assert_true(
+    (delay_response.times[peak_index] - 1.0e-9).abs() <=
+    delay_response.dt + 1.0e-15,
+  )
+  assert_close(
+    delay_response.step[delay_response.step.length() - 1],
+    1.0,
+    1.0e-9,
+  )
+  // CSV export has the expected header and one row per sample.
+  let csv = delay_response.to_csv()
+  assert_true(csv.has_prefix("time_s,impulse,step\n"))
+  assert_true(csv.length() > 100)
+  // Ideal through has its impulse peak exactly at t = 0.
+  let through_response = match
+    make_s21_network(freqs, through).time_domain_response(row=1, col=0) {
+    Ok(v) => v
+    Err(message) => fail(message)
+  }
+  let mut through_peak = 0
+  let mut through_abs = -1.0
+  for i, value in through_response.impulse {
+    if value.abs() > through_abs {
+      through_abs = value.abs()
+      through_peak = i
+    }
+  }
+  assert_eq(through_peak, 0)
+  assert_eq(through_response.times[0], 0.0)
+  assert_close(
+    through_response.step[through_response.step.length() - 1],
+    1.0,
+    1.0e-9,
+  )
+}
+
+///|
+test "time-domain response resamples nonuniform sweeps and validates input" {
+  // Nonuniform 0..1 GHz sweep, delay 0.2 ns.
+  let freqs = [
+    0.0, 0.05e9, 0.12e9, 0.20e9, 0.31e9, 0.43e9, 0.58e9, 0.76e9, 1.0e9,
+  ]
+  let values : Array[@moonbit-touchstone.Complex] = []
+  for f in freqs {
+    let phase = -2.0 * 3.141592653589793 * f * 0.2e-9
+    values.push(@moonbit-touchstone.Complex::from_polar(1.0, phase))
+  }
+  let network = make_s21_network(freqs, values)
+  let response = match network.time_domain_response(row=1, col=0) {
+    Ok(v) => v
+    Err(message) => fail(message)
+  }
+  let mut peak_index = 0
+  let mut peak_abs = -1.0
+  for i, value in response.impulse {
+    if value.abs() > peak_abs {
+      peak_abs = value.abs()
+      peak_index = i
+    }
+  }
+  assert_true(peak_abs > 0.1)
+  assert_true((response.times[peak_index] - 0.2e-9).abs() <= 2.0 * response.dt)
+  // Explicit step and input validation.
+  match network.time_domain_response(row=1, col=0, freq_step_hz=0.125e9) {
+    Ok(v) => assert_close(v.dt * 32.0, 1.0 / 0.125e9, 1.0e-18)
+    Err(message) => fail(message)
+  }
+  assert_true(
+    network.time_domain_response(row=1, col=0, freq_step_hz=-1.0) is Err(_),
+  )
+  assert_true(network.time_domain_response(row=2, col=0) is Err(_))
+  let single = make_s21_network([1.0e9], [c(1.0, 0.0)])
+  assert_true(single.time_domain_response(row=1, col=0) is Err(_))
+  let backwards = make_s21_network([2.0e9, 1.0e9], [c(1.0, 0.0), c(1.0, 0.0)])
+  assert_true(backwards.time_domain_response(row=1, col=0) is Err(_))
+  // Basic inverse FFT checks.
+  match
+    @moonbit-touchstone.inverse_fft([
+      c(1.0, 0.0),
+      c(0.0, 0.0),
+      c(0.0, 0.0),
+      c(0.0, 0.0),
+    ]) {
+    Ok(v) => assert_complex_close(v[0], c(0.25, 0.0), 1.0e-12)
+    Err(message) => fail(message)
+  }
+  assert_true(
+    @moonbit-touchstone.inverse_fft([c(1.0, 0.0), c(0.0, 0.0), c(0.0, 0.0)])
+    is Err(_),
+  )
+}
+
+///|
+test "gain circles match hand-calculated unilateral examples" {
+  let z = c(0.0, 0.0)
+  // Matched unilateral S = [[0, 0], [2, 0]]:
+  // constant-gain circle radius sqrt(1 - G/4), centered at the origin.
+  let matched = [[z, z], [c(2.0, 0.0), z]]
+  match @moonbit-touchstone.available_gain_circle(matched, 0.0) {
+    Ok(circle) => {
+      assert_complex_close(circle.center, z, 1.0e-12)
+      assert_close(circle.radius, 0.8660254037844386, 1.0e-12)
+    }
+    Err(message) => fail(message)
+  }
+  match @moonbit-touchstone.power_gain_circle(matched, 0.0) {
+    Ok(circle) => {
+      assert_complex_close(circle.center, z, 1.0e-12)
+      assert_close(circle.radius, 0.8660254037844386, 1.0e-12)
+    }
+    Err(message) => fail(message)
+  }
+  // At the maximum gain 4 (6.0206 dB) the circle shrinks to a point.
+  match @moonbit-touchstone.available_gain_circle(matched, 6.020599913279624) {
+    Ok(circle) => {
+      assert_complex_close(circle.center, z, 1.0e-12)
+      assert_close(circle.radius, 0.0, 1.0e-12)
+    }
+    Err(message) => fail(message)
+  }
+  assert_true(
+    @moonbit-touchstone.available_gain_circle(matched, 10.0) is Err(_),
+  )
+  // Unilateral S = [[0.5, 0], [2, 0.5]] at G = 16/3 (7.269987 dB):
+  // available-gain circle center 0.4, radius 0.4; S is symmetric so the
+  // power-gain circle is identical.
+  let unilateral_s = [[c(0.5, 0.0), z], [c(2.0, 0.0), c(0.5, 0.0)]]
+  let target_db = 7.269987279362624
+  match @moonbit-touchstone.available_gain_circle(unilateral_s, target_db) {
+    Ok(circle) => {
+      assert_complex_close(circle.center, c(0.4, 0.0), 1.0e-9)
+      assert_close(circle.radius, 0.4, 1.0e-9)
+    }
+    Err(message) => fail(message)
+  }
+  match @moonbit-touchstone.power_gain_circle(unilateral_s, target_db) {
+    Ok(circle) => {
+      assert_complex_close(circle.center, c(0.4, 0.0), 1.0e-9)
+      assert_close(circle.radius, 0.4, 1.0e-9)
+    }
+    Err(message) => fail(message)
+  }
+  assert_true(
+    @moonbit-touchstone.power_gain_circle(unilateral_s, 10.0) is Err(_),
+  )
+  assert_true(
+    @moonbit-touchstone.available_gain_circle(matched, 0.0 / 0.0) is Err(_),
+  )
+  // Network convenience methods.
+  let network = unwrap_network(
+    @moonbit-touchstone.parse_s2p(
+      "# GHz S RI R 50\n1.0  0.5 0  2 0  0 0  0.5 0\n",
+    ),
+  )
+  match network.available_gain_circle_at(0, target_db) {
+    Ok(circle) => {
+      assert_complex_close(circle.center, c(0.4, 0.0), 1.0e-9)
+      assert_close(circle.radius, 0.4, 1.0e-9)
+    }
+    Err(message) => fail(message)
+  }
+  match network.power_gain_circle_at(0, target_db) {
+    Ok(circle) => assert_close(circle.radius, 0.4, 1.0e-9)
+    Err(message) => fail(message)
+  }
+  assert_true(network.available_gain_circle_at(2, target_db) is Err(_))
+  let load = unwrap_network(
+    @moonbit-touchstone.parse_s1p(
+      "# GHz S RI R 50\n1.0  0.3333333333333333 0\n",
+    ),
+  )
+  assert_true(load.available_gain_circle_at(0, 0.0) is Err(_))
+}
+
+///|
+test "ragged matrices return errors instead of panicking" {
+  let z = c(0.0, 0.0)
+  let ragged = [[c(1.0, 0.0), z], [z]]
+  let empty : Array[Array[@moonbit-touchstone.Complex]] = []
+  assert_true(
+    @moonbit-touchstone.convert_matrix(
+      ragged,
+      @moonbit-touchstone.ParamKind::S,
+      @moonbit-touchstone.ParamKind::Z,
+      50.0,
+    )
+    is Err(_),
+  )
+  assert_true(
+    @moonbit-touchstone.convert_matrix(
+      ragged,
+      @moonbit-touchstone.ParamKind::S,
+      @moonbit-touchstone.ParamKind::S,
+      50.0,
+    )
+    is Err(_),
+  )
+  assert_true(
+    @moonbit-touchstone.convert_matrix(
+      empty,
+      @moonbit-touchstone.ParamKind::S,
+      @moonbit-touchstone.ParamKind::Z,
+      50.0,
+    )
+    is Err(_),
+  )
+  assert_true(@moonbit-touchstone.s_to_abcd(ragged, 50.0) is Err(_))
+  assert_true(@moonbit-touchstone.abcd_to_s(ragged, 50.0) is Err(_))
+  assert_true(@moonbit-touchstone.s_delta(ragged) is Err(_))
+  assert_true(@moonbit-touchstone.stability(ragged) is Err(_))
+  assert_true(@moonbit-touchstone.s_to_h(ragged, 50.0) is Err(_))
+  assert_true(@moonbit-touchstone.s_to_g(ragged, 50.0) is Err(_))
+  assert_true(@moonbit-touchstone.available_gain(ragged, z) is Err(_))
+  assert_true(@moonbit-touchstone.stability_circles(ragged) is Err(_))
+  assert_true(@moonbit-touchstone.available_gain_circle(ragged, 0.0) is Err(_))
+  assert_true(@moonbit-touchstone.power_gain_circle(ragged, 0.0) is Err(_))
+}
+
+///|
+test "group delay returns a defined error when S21 is zero" {
+  let isolated = unwrap_network(
+    @moonbit-touchstone.parse_s2p(
+      "# GHz S RI R 50\n1.0  1 0  0 0  0 0  1 0\n2.0  1 0  0 0  0 0  1 0\n",
+    ),
+  )
+  match isolated.group_delay_at(0) {
+    Ok(_) => fail("expected group delay error for S21 = 0")
+    Err(message) => assert_true(message.contains("S21"), msg=message)
+  }
+  assert_true(isolated.group_delays() is Err(_))
+  // Only one of the two points used by the difference needs to be zero.
+  let mixed = unwrap_network(
+    @moonbit-touchstone.parse_s2p(
+      "# GHz S RI R 50\n1.0  0 0  0 0  0 0  0 0\n2.0  0 0  0.5 0  0.5 0  0 0\n",
+    ),
+  )
+  assert_true(mixed.group_delay_at(0) is Err(_))
+  assert_true(mixed.group_delay_at(1) is Err(_))
+}
