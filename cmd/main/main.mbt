@@ -3,9 +3,9 @@
 ///
 /// - `moon run cmd/main` runs the embedded demo (ideal 50 ohm series
 ///   resistor): summary report, CSV export, cascade and renormalization.
-/// - `moon run cmd/main -- path/to/file.s2p` (or `.s1p`) reads a real
-///   Touchstone file, prints its summary report, CSV export and
-///   Smith-chart CSV. The port count comes from the file extension.
+/// - `moon run cmd/main -- path/to/file.s2p` (or `.s1p` / `.s3p` / `.s4p`)
+///   reads a real Touchstone file, prints its summary report, CSV export
+///   and Smith-chart CSV. The port count comes from the file extension.
 async fn main {
   match select_touchstone_path(@env.args()) {
     Some(file) => run_file(file)
@@ -22,10 +22,17 @@ async fn run_file(path : String) -> Unit {
       @env.exit(1)
     }
   }
-  let parsed = if path.to_lower().has_suffix(".s1p") {
+  let lower = path.to_lower()
+  let parsed = if lower.has_suffix(".s1p") {
     @touchstone.parse_s1p(text)
-  } else {
+  } else if lower.has_suffix(".s2p") {
     @touchstone.parse_s2p(text)
+  } else if lower.has_suffix(".s3p") {
+    @touchstone.parse_s3p(text)
+  } else if lower.has_suffix(".s4p") {
+    @touchstone.parse_s4p(text)
+  } else {
+    @touchstone.parse_touchstone_auto(text)
   }
   let network = match parsed {
     Ok(n) => n
@@ -99,12 +106,16 @@ fn run_demo() -> Unit {
 
 ///|
 /// Pick the first command-line argument that names a Touchstone file
-/// (`.s1p` / `.s2p`, case-insensitive), ignoring the executable prefix
-/// and any other arguments. `None` means: run the embedded demo.
+/// (`.s1p` / `.s2p` / `.s3p` / `.s4p`, case-insensitive), ignoring the
+/// executable prefix and any other arguments. `None` means: run the
+/// embedded demo.
 fn select_touchstone_path(args : Array[String]) -> String? {
   for arg in args {
     let lower = arg.to_lower()
-    if lower.has_suffix(".s1p") || lower.has_suffix(".s2p") {
+    if lower.has_suffix(".s1p") ||
+      lower.has_suffix(".s2p") ||
+      lower.has_suffix(".s3p") ||
+      lower.has_suffix(".s4p") {
       return Some(arg)
     }
   }

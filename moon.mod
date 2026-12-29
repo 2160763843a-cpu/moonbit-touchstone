@@ -3,7 +3,7 @@
 
 name = "2160763843a-cpu/moonbit-touchstone"
 
-version = "0.8.0"
+version = "0.9.0"
 
 readme = "README.mbt.md"
 
@@ -15,4 +15,4 @@ keywords = [ "touchstone", "s-parameters", "rf", "eda", "network-analysis" ]
 
 preferred_target = "wasm"
 
-description = "Touchstone (.s1p/.s2p) S-parameter parser and analysis library in pure MoonBit: parse RI/MA/DB, convert S/Y/Z/ABCD, cascade, renormalize, metrics, CSV/JSON export."
+description = "Touchstone (.s1p/.s2p/.s3p/.s4p and N-port) S-parameter parser and analysis library in pure MoonBit: parse RI/MA/DB, convert S/Y/Z/ABCD/H/G, mixed-mode, N-port select/renormalize, metrics, noise, stability/gain circles, time-domain, CSV/JSON export."

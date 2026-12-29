@@ -58,26 +58,28 @@ priv struct Token {
 }
 
 ///|
-/// Parse Touchstone text for a network with `ports` ports (1 or 2).
+/// Parse Touchstone text for a network with `ports` ports (any N >= 1).
 ///
 /// Handles the option line (`# unit parameter format R impedance`, with
 /// units Hz/kHz/MHz/GHz, parameters S/Y/Z/H/G and formats RI/MA/DB; H/G
 /// are only accepted for 2-port files), `!`
 /// comments anywhere on a line, and data records continued across lines.
-/// Frequencies are converted to Hz. For 2-port files the value order is
-/// `11 21 12 22` as required by the specification; the returned matrices
-/// are row-major `[[P11, P12], [P21, P22]]`.
+/// Frequencies are converted to Hz. For 1-port files the data is `S11`;
+/// for 2-port files the value order is `11 21 12 22` as required by the
+/// specification; for 3+ ports the N*N matrix is listed row-major
+/// (`S11 S12 ... S1N S21 ... SNN`), possibly continued across lines. The
+/// returned matrices are row-major at every frequency point.
 ///
-/// Touchstone 2.0 keyword lines are supported for 1/2-port files:
+/// Touchstone 2.0 keyword lines are supported for N-port files:
 /// `[Version]`, `[Number of Ports]`, `[Number of Frequencies]`,
 /// `[Number of Noise Frequencies]`, `[Reference]` (one real impedance per
-/// port, or real/imaginary pairs; all ports must share one real value,
-/// since `Network` carries a single `z0`), `[Matrix Format] Full`,
-/// `[Two-Port Data Order]` (`21_12` or `12_21`), `[Network Data]`,
-/// `[Noise Data]` (parsed into `Network.noise`), `[Begin Information]` / `[End Information]`
+/// port, or real/imaginary pairs with zero imaginary part; differing
+/// per-port values are preserved in `Network.reference_impedances`),
+/// `[Matrix Format] Full`, `[Two-Port Data Order]` (`21_12` or `12_21`,
+/// 2-port only), `[Network Data]`, `[Noise Data]` (parsed into
+/// `Network.noise`), `[Begin Information]` / `[End Information]`
 /// (skipped) and `[End]`. Declared port and frequency counts are checked
-/// against the data. `[Matrix Format] Lower/Upper` and per-port differing
-/// reference impedances return an error instead of guessing.
+/// against the data. `[Matrix Format] Lower/Upper` returns an error.
 ///
 /// Returns `Err` with a message containing the 1-based line number for
 /// malformed input; never panics on bad data.
@@ -85,10 +87,8 @@ pub fn parse_touchstone(
   text : String,
   ports : Int32,
 ) -> Result[Network, String] {
-  if ports != 1 && ports != 2 {
-    return Err(
-      "unsupported port count \{ports}: this library supports 1-port (.s1p) and 2-port (.s2p) files",
-    )
+  if ports < 1 {
+    return Err("unsupported port count \{ports}: port count must be at least 1")
   }
   let options = default_options()
   let mut seen_option_line = false
@@ -170,11 +170,26 @@ pub fn parse_s2p(text : String) -> Result[Network, String] {
 }
 
 ///|
+/// Parse a 3-port Touchstone file (`.s3p`).
+pub fn parse_s3p(text : String) -> Result[Network, String] {
+  parse_touchstone(text, 3)
+}
+
+///|
+/// Parse a 4-port Touchstone file (`.s4p`).
+pub fn parse_s4p(text : String) -> Result[Network, String] {
+  parse_touchstone(text, 4)
+}
+
+///|
 /// Parse Touchstone text, inferring the port count from a Touchstone 2.0
-/// `[Number of Ports]` declaration when present, otherwise from the first
-/// data record: 3 numbers means 1-port, 9 numbers means 2-port. Prefer
-/// `parse_s1p` / `parse_s2p` when the file extension is known, because a
-/// first record split across lines can make inference ambiguous.
+/// `[Number of Ports]` declaration when present, otherwise from the number
+/// of tokens on the first data line when it is a complete record
+/// (`1 + 2*N^2` tokens, e.g. 3 for 1-port, 9 for 2-port, 19 for 3-port).
+/// Prefer the explicit `parse_s1p` / `parse_s2p` / `parse_s3p` /
+/// `parse_s4p` or `parse_touchstone(text, ports)` when the file extension
+/// is known, because a first record split across lines makes inference
+/// ambiguous.
 pub fn parse_touchstone_auto(text : String) -> Result[Network, String] {
   // Count numeric tokens on the first data line, skipping header lines.
   let lines = Array::from_iter(text.split("\n"))
@@ -216,13 +231,23 @@ pub fn parse_touchstone_auto(text : String) -> Result[Network, String] {
     first_data_tokens = split_whitespace(line).length()
     break
   }
-  if first_data_tokens == 3 {
-    parse_touchstone(text, 1)
-  } else if first_data_tokens >= 9 {
+  // A complete first record has 1 + 2*N^2 tokens; infer N when the
+  // first line contains an odd count matching a perfect square of pairs.
+  if first_data_tokens >= 3 && (first_data_tokens - 1) % 2 == 0 {
+    let pair_count = (first_data_tokens - 1) / 2
+    let mut n = 1
+    while n * n < pair_count {
+      n += 1
+    }
+    if n * n == pair_count {
+      return parse_touchstone(text, n)
+    }
+  }
+  if first_data_tokens >= 9 {
     parse_touchstone(text, 2)
   } else {
     Err(
-      "cannot infer port count: first data line has \{first_data_tokens} values, expected 3 (.s1p) or 9 (.s2p); use parse_s1p/parse_s2p",
+      "cannot infer port count: first data line has \{first_data_tokens} values, expected 3 (.s1p), 9 (.s2p), or 1+2*N^2 for an N-port record; use parse_touchstone(text, ports)",
     )
   }
 }
@@ -361,6 +386,11 @@ fn parse_keyword_line(
       match header_only() {
         Ok(_) => ()
         Err(message) => return Err(message)
+      }
+      if ports != 2 {
+        return Err(
+          "line \{line_no}: [Two-Port Data Order] is only valid for 2-port files",
+        )
       }
       if rest == "21_12" {
         options.two_port_order_12_21 = false
@@ -593,13 +623,28 @@ fn build_network(
     }
     let matrix = if ports == 1 {
       [[pairs[0]]]
-    } else if options.two_port_order_12_21 {
-      // Touchstone 2.0 [Two-Port Data Order] 12_21: file order is
-      // already row-major 11, 12, 21, 22.
-      [[pairs[0], pairs[1]], [pairs[2], pairs[3]]]
+    } else if ports == 2 {
+      if options.two_port_order_12_21 {
+        // Touchstone 2.0 [Two-Port Data Order] 12_21: file order is
+        // already row-major 11, 12, 21, 22.
+        [[pairs[0], pairs[1]], [pairs[2], pairs[3]]]
+      } else {
+        // File order 11, 21, 12, 22 -> row-major [[11, 12], [21, 22]].
+        [[pairs[0], pairs[2]], [pairs[1], pairs[3]]]
+      }
     } else {
-      // File order 11, 21, 12, 22 -> row-major [[11, 12], [21, 22]].
-      [[pairs[0], pairs[2]], [pairs[1], pairs[3]]]
+      // Touchstone 3+ port files list the N*N matrix row-major, possibly
+      // continued across lines (tokens are already flattened above).
+      let n = ports
+      let m : Array[Array[Complex]] = Array::makei(n, fn(_) {
+        Array::makei(n, fn(_) { Complex::zero() })
+      })
+      for row in 0..<n {
+        for col in 0..<n {
+          m[row][col] = pairs[row * n + col]
+        }
+      }
+      m
     }
     freqs.push(freq)
     matrices.push(matrix)

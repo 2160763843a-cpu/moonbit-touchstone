@@ -282,7 +282,10 @@ pub fn Network::cascade(
 /// returning S parameters at the new impedance. The physical network is
 /// unchanged; only the wave definition changes. For example a 100 ohm
 /// load has S11 = 1/3 in a 50 ohm system and S11 = 0 renormalized to
-/// 100 ohms.
+/// 100 ohms. 1-port and 2-port networks keep their specialized paths
+/// (2-port via ABCD); 3+ port networks use the matrix formula
+/// `S' = (S - Gamma I)(I - Gamma S)^-1` with
+/// `Gamma = (new_z0 - old_z0)/(new_z0 + old_z0)`.
 pub fn Network::renormalize(
   self : Network,
   new_z0 : Double,
@@ -301,8 +304,19 @@ pub fn Network::renormalize(
     return Ok(s_network)
   }
   let matrices : Array[Array[Array[Complex]]] = []
+  let gamma = (new_z0 - s_network.z0) / (new_z0 + s_network.z0)
   for i, matrix in s_network.matrices {
-    let converted_result = if self.ports == 2 {
+    let converted_result = if self.ports >= 3 {
+      // General N-port renormalization matrix formula.
+      let n = s_network.ports
+      let identity = identity_matrix(n)
+      let numerator = matrix_sub(matrix, matrix_scale(identity, gamma))
+      let denominator = matrix_sub(identity, matrix_scale(matrix, gamma))
+      match matrix_inverse(denominator) {
+        Ok(inv) => Ok(matrix_mul(numerator, inv))
+        Err(m) => Err("N-port renormalization matrix is singular: \{m}")
+      }
+    } else if self.ports == 2 {
       // Via ABCD, which stays well-defined for an ideal through
       // connection where the Z matrix does not exist.
       match s_to_abcd(matrix, s_network.z0) {
