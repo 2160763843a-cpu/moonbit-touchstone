@@ -97,7 +97,9 @@ pub fn Network::vswr_at(
 /// difference for interior points and a one-sided difference at the
 /// ends, with phase differences unwrapped into `(-pi, pi]`. The result
 /// is only meaningful when adjacent points are close enough that the
-/// true phase step between them is below 180 degrees.
+/// true phase step between them is below 180 degrees. Returns an error
+/// when S21 is zero at either frequency point used by the difference,
+/// since the phase of S21 = 0 is undefined.
 pub fn Network::group_delay_at(
   self : Network,
   index : Int32,
@@ -123,8 +125,15 @@ pub fn Network::group_delay_at(
   } else {
     (index - 1, index + 1)
   }
-  let phase_lo = s.matrices[lo][1][0].arg()
-  let phase_hi = s.matrices[hi][1][0].arg()
+  let s21_lo = s.matrices[lo][1][0]
+  let s21_hi = s.matrices[hi][1][0]
+  if s21_lo.abs() < 1.0e-300 || s21_hi.abs() < 1.0e-300 {
+    return Err(
+      "group delay is undefined when S21 is zero at points \{lo} or \{hi}",
+    )
+  }
+  let phase_lo = s21_lo.arg()
+  let phase_hi = s21_hi.arg()
   let delta_phase = wrap_angle(phase_hi - phase_lo)
   let delta_omega = 2.0 * PI * (s.freqs[hi] - s.freqs[lo])
   if delta_omega == 0.0 {

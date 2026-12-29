@@ -44,15 +44,25 @@ MoonBit 生态此前没有现成的 Touchstone 解析与分析库，本项目填
 - **指标**：回波损耗（dB）、插入损耗（dB）、VSWR、
   由 S21 相位差分近似的群时延；放大器稳定性 Rollett K 因子、
   `|Delta|` 与 mu 因子；输入阻抗 / 反射系数 / 归一化阻抗互转；
-  `check_band` 按给定频段与 RL/IL 阈值给出是否通过与各自最差点。
+  `check_band` 按给定频段与 RL/IL 阈值给出是否通过与各自最差点；
+  群时延在 S21 = 0 时返回明确的“未定义”错误。
 - **噪声与可用增益**：基于 `[Noise Data]`（Fmin、Γopt、归一化 Rn）
   计算任意源反射系数下的噪声系数 `noise_factor` / `noise_figure_db`，
   以及 `available_gain` / `Network::available_gain_at / available_gain_db_at`。
 - **稳定性圆**：`input_stability_circle` / `output_stability_circle` /
   `stability_circles` 与 `Network::stability_circles_at(index)` 返回输入/输出
   稳定性圆的圆心和半径。
+- **增益圆**：`available_gain_circle` / `power_gain_circle` 及
+  `Network::available_gain_circle_at / power_gain_circle_at(index, target_gain_db)`
+  按目标增益（dB）返回圆心与半径，`GainCircle` 带 `center`/`radius`。
+- **时域响应**：`Network::time_domain_response(row~, col~, freq_step_hz?)`
+  将 S 参数重采样到均匀频点、负频共轭补全后做 IFFT，返回
+  `TimeDomainResponse { dt, times, impulse, step }`，
+  `TimeDomainResponse::to_csv()` 导出 `time_s,impulse,step` 序列。
+- **健壮性**：公开矩阵函数对 ragged/空矩阵返回明确错误而不崩溃；
+  `group_delay` 在 S21 = 0 时有明确的未定义错误。
 - **导出**：CSV 字符串、JSON 字符串、人类可读 summary 报告、
-  Smith 圆图轨迹 CSV（gamma 轨迹 + 输入阻抗 + 归一化阻抗）。
+  Smith 圆图轨迹 CSV（gamma 轨迹 + 输入阻抗 + 归一化阻抗）、时域 CSV。
 
 ## 快速开始
 
@@ -184,7 +194,9 @@ test "v0.6 demo: mixed-mode S and Touchstone 2.0 round trip" {
 | 指标 | `return_loss_db`、`insertion_loss_db`、`vswr`、`Network::return_loss_at / insertion_loss_at / vswr_at / group_delay_at / group_delays`、`stability`、`Network::stability_at`、`input_impedance`、`reflection_coefficient`、`Network::input_impedance_at`、`Network::check_band`、`BandCheck`、`BandMetric` |
 | 噪声/增益 | `NoiseParams::noise_factor / noise_figure_db`、`Network::noise_params_at / noise_factor / noise_figure_db`、`available_gain`、`Network::available_gain_at / available_gain_db_at` |
 | 稳定性圆 | `input_stability_circle`、`output_stability_circle`、`stability_circles`、`StabilityCircle`、`StabilityCircles`、`Network::stability_circles_at` |
-| 导出 | `Network::to_csv / to_json / summary / smith_chart_csv`、`format_freq`、`format_fixed` |
+| 增益圆 | `available_gain_circle`、`power_gain_circle`、`GainCircle`、`Network::available_gain_circle_at / power_gain_circle_at` |
+| 时域 | `inverse_fft`、`Network::time_domain_response`、`TimeDomainResponse { dt, times, impulse, step }`、`TimeDomainResponse::to_csv` |
+| 导出 | `Network::to_csv / to_json / summary / smith_chart_csv`、`TimeDomainResponse::to_csv`、`format_freq`、`format_fixed` |
 | 复数 | `Complex::new / from_polar / from_polar_deg / abs / arg / arg_deg / conj / reciprocal`，运算符 `+ - * /` 与一元 `-` |
 
 示例数据文件在 `examples/` 目录：`series-resistor.s2p`（50 Ω 串联电阻）、
@@ -205,7 +217,8 @@ moon test --deny-warn
 转换往返一致性（误差 < 1e-9）、级联、重归一化、写出往返、插值、
 去嵌入、稳定性因子、阻抗已知值、Touchstone 2.0 关键字行与噪声参数、
 H/G 混合参数、端口约简与频带内指标检查、混合模式 S（Sdd/Sdc/Scd/Scc）
-与 Touchstone 2.0 写出往返、噪声系数与可用增益、稳定性圆和每端口参考阻抗。
+与 Touchstone 2.0 写出往返、噪声系数与可用增益、稳定性圆、增益圆、每端口参考阻抗、
+时域冲激/阶跃响应，以及 ragged 矩阵与 S21=0 群时延的健壮性测试。
 GitHub Actions 在 Ubuntu / macOS /
 Windows 三平台跑 `moon check --deny-warn`、格式检查与全目标测试。
 

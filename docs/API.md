@@ -3,7 +3,7 @@
 包名：`2160763843a-cpu/moonbit-touchstone`。所有可能失败的操作返回
 `Result[T, String]`，错误信息说明原因（解析错误含行号，个别整体性错误如
 端口数不支持/无数据记录除外），不 panic。公开矩阵函数要求传入形状正确的
-方阵（1×1 / 2×2；混合模式转换要求 4×4）。
+方阵（1×1 / 2×2；混合模式转换要求 4×4）；ragged 或空矩阵返回明确错误。
 
 ## 数据类型
 
@@ -22,6 +22,8 @@
 | `MixedModeS { sdd, sdc, scd, scc }` | 4 端口单端 S 矩阵的混合模式 2×2 块；端口对 (1,2)/(3,4)，块顺序 `[D1, D2, C1, C2]` |
 | `StabilityCircle { center, radius }` | 稳定性圆 `|gamma - center| = radius`；`center` 为复数，`radius` 为非负实数 |
 | `StabilityCircles { input, output }` | 输入（ΓS 平面）与输出（ΓL 平面）稳定性圆 |
+| `GainCircle { center, radius }` | 增益圆 `|gamma - center| = radius`（可用增益圆在 ΓS 平面，功率增益圆在 ΓL 平面） |
+| `TimeDomainResponse { dt, times, impulse, step }` | 时域响应；`dt` 秒，`times`/`impulse`/`step` 等长 |
 
 ## 解析（parse.mbt）
 
@@ -112,7 +114,8 @@ Touchstone 2.0 关键字行（1/2 端口）：`[Version]`、`[Number of Ports]`�
 - `return_loss_db(gamma)`、`insertion_loss_db(s21)`、`vswr(gamma)`；
   网络版：`Network::return_loss_at / insertion_loss_at / vswr_at(index)`。
 - `Network::group_delay_at(index)` / `group_delays()`：
-  由 S21 相位差分近似的群时延（秒）。
+  由 S21 相位差分近似的群时延（秒）；S21 为零的点相位未定义，
+  返回明确错误（不再是隐式 0 相位）。
 - `stability(s_matrix)` / `Network::stability_at(index)`：
   Rollett K 因子、`|Delta|`、Edwards-Sinsky mu 因子与无条件稳定判据
   （`K > 1` 且 `|Delta| < 1`）；`s_delta(s_matrix)` 单独取 Delta。
@@ -156,6 +159,34 @@ Touchstone 2.0 关键字行（1/2 端口）：`[Version]`、`[Number of Ports]`�
 - `stability_circles(s_matrix)`：一次返回 `StabilityCircles { input, output }`。
 - `Network::stability_circles_at(index)`：2 端口网络单个频点的稳定性圆；
   非 2 端口、非 2×2 或圆分母为零时返回错误。
+
+## 增益圆（gain_circle.mbt）
+
+- `available_gain_circle(s_matrix, target_gain_db)`：ΓS 平面可用增益圆；
+  `power_gain_circle(s_matrix, target_gain_db)`：ΓL 平面功率增益圆。
+- 目标线性增益 `G = 10^(target_gain_db/10)`；令可用增益取 `a=S11,b=S22`，
+  功率增益取 `a=S22,b=S11`，`Δ = S11*S22 - S12*S21`，则
+  `D = G*(|a|^2-|Δ|^2)+|S21|^2`，
+  `center = G*(a - b*·Δ)/D`，
+  `radius = sqrt(G^2*|a - b*·Δ|^2 - D*(G*(1-|b|^2)-|S21|^2)) / |D|`。
+  返回 `GainCircle { center, radius }`；非 2×2、非有限目标或不存在实圆时返回错误。
+- `Network::available_gain_circle_at(index, target_gain_db)` /
+  `Network::power_gain_circle_at(index, target_gain_db)`：网络版，非 S 参数先转 S。
+
+## 时域响应（time_domain.mbt）
+
+- `inverse_fft(spectrum)`：复数谱的逆离散傅里叶变换（正指数，1/N 归一化），
+  仅支持 2 的幂长度，返回 `Result[Array[Complex], String]`。
+- `Network::time_domain_response(row~=0, col~=0, freq_step_hz?)`：对
+  `matrix[row][col]` 做 IFFT 得到冲激/阶跃响应，返回 `TimeDomainResponse`。
+  频点须严格递增且非负；`freq_step_hz` 省略时使用平均间隔
+  `(f_max-f_min)/(count-1)`（均匀扫频即精确间隔），非均匀扫频会先在线性
+  插值到均匀网格（网格上低于源起始频率的点置零）；正频点按
+  `H[-f]=conj(H[f])` 共轭补全后做 radix-2 IFFT，因此冲激响应为实序列。
+  `dt = 1/(N*freq_step_hz)`，`times[i] = i*dt`，`step` 为 `impulse` 的累积和。
+  理想延迟线冲激峰出现在延迟时间附近，理想直通峰在 `t = 0`。
+  频点少于 2 个、非递增、步长非法或下标越界返回错误。
+- `TimeDomainResponse::to_csv()`：导出 `time_s,impulse,step` CSV，每个采样点一行。
 
 ## 导出（export.mbt / impedance.mbt）
 

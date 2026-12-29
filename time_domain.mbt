@@ -1,0 +1,188 @@
+///|
+/// Time-domain response derived from a frequency-domain S-parameter
+/// sweep. `dt` is the sample spacing in seconds; `impulse` and `step`
+/// have the same length as `times`.
+#derive(Debug)
+pub(all) struct TimeDomainResponse {
+  dt : Double
+  times : Array[Double]
+  impulse : Array[Double]
+  step : Array[Double]
+}
+
+///|
+/// Export the time-domain response as CSV with columns
+/// `time_s,impulse,step`, one row per time sample.
+pub fn TimeDomainResponse::to_csv(self : TimeDomainResponse) -> String {
+  let builder = StringBuilder()
+  builder.write_string("time_s,impulse,step\n")
+  for i, time in self.times {
+    builder.write_string(
+      "\{format_number(time)},\{format_number(self.impulse[i])},\{format_number(self.step[i])}\n",
+    )
+  }
+  builder.to_string()
+}
+
+///|
+/// Check whether `n` is a positive power of two.
+fn is_power_of_two(n : Int32) -> Bool {
+  if n <= 0 {
+    return false
+  }
+  let mut value = n
+  while value % 2 == 0 {
+    value /= 2
+  }
+  value == 1
+}
+
+///|
+/// Recursive radix-2 inverse FFT (positive exponent). Input length must
+/// be a power of two; no 1/N scaling is applied here.
+fn inverse_fft_recursive(values : Array[Complex]) -> Array[Complex] {
+  let n = values.length()
+  if n == 1 {
+    return values
+  }
+  let half = n / 2
+  let even : Array[Complex] = Array::makei(half, fn(i) { values[2 * i] })
+  let odd : Array[Complex] = Array::makei(half, fn(i) { values[2 * i + 1] })
+  let even_t = inverse_fft_recursive(even)
+  let odd_t = inverse_fft_recursive(odd)
+  let result : Array[Complex] = Array::makei(n, fn(_) { Complex::zero() })
+  for k in 0..<half {
+    let angle = 2.0 * PI * k.to_double() / n.to_double()
+    let twiddle = Complex::from_polar(1.0, angle)
+    let t = twiddle * odd_t[k]
+    result[k] = even_t[k] + t
+    result[k + half] = even_t[k] - t
+  }
+  result
+}
+
+///|
+/// Inverse discrete Fourier transform of a complex spectrum:
+/// `x[n] = (1/N) * sum_k X[k] * exp(+j*2*pi*k*n/N)`.
+/// Only power-of-two lengths are supported; returns an error for other
+/// lengths.
+pub fn inverse_fft(spectrum : Array[Complex]) -> Result[Array[Complex], String] {
+  let n = spectrum.length()
+  if !is_power_of_two(n) {
+    return Err("inverse FFT length must be a positive power of two, got \{n}")
+  }
+  let transformed = inverse_fft_recursive(spectrum)
+  let inv_n = 1.0 / n.to_double()
+  Ok(Array::makei(n, fn(i) { transformed[i].scale(inv_n) }))
+}
+
+///|
+/// Compute the impulse and step response of one S-parameter entry
+/// `matrix[row][col]` by inverse FFT.
+///
+/// The sweep must have strictly increasing non-negative frequencies. A
+/// uniform frequency grid with spacing `freq_step_hz` is used; when the
+/// option is omitted the average spacing `(f_max-f_min)/(count-1)` is
+/// used, which recovers the exact spacing of a uniform sweep. If the
+/// source sweep is nonuniform, each uniform grid point inside the source
+/// range is obtained by linear interpolation (`interpolate_at`); grid
+/// points below the source's lowest frequency are zero-filled. Positive
+/// frequencies are completed with conjugate negative frequencies
+/// (`H[-f] = conj(H[f])`) before the radix-2 IFFT, so the impulse response
+/// is real. The sample interval is `dt = 1/(N*freq_step_hz)` where `N` is
+/// the FFT length, and the step response is the cumulative sum of the
+/// impulse response. An ideal delay line peaks near its delay time; an
+/// ideal through peaks at `t = 0`.
+pub fn Network::time_domain_response(
+  self : Network,
+  row~ : Int32 = 0,
+  col~ : Int32 = 0,
+  freq_step_hz? : Double,
+) -> Result[TimeDomainResponse, String] {
+  if row < 0 || row >= self.ports || col < 0 || col >= self.ports {
+    return Err(
+      "parameter index (\{row}, \{col}) out of range for a \{self.ports}-port network",
+    )
+  }
+  let s = match self.to_s() {
+    Ok(v) => v
+    Err(message) => return Err(message)
+  }
+  let count = s.point_count()
+  if count < 2 {
+    return Err("time-domain response requires at least 2 frequency points")
+  }
+  for i in 1..<count {
+    if s.freqs[i] <= s.freqs[i - 1] {
+      return Err(
+        "time-domain response requires strictly increasing frequencies (point \{i - 1} is \{s.freqs[i - 1]} Hz, point \{i} is \{s.freqs[i]} Hz)",
+      )
+    }
+  }
+  let f_min = s.freqs[0]
+  let f_max = s.freqs[count - 1]
+  if f_min < 0.0 || !f_min.is_finite() || !f_max.is_finite() {
+    return Err("time-domain response requires finite non-negative frequencies")
+  }
+  if f_max <= 0.0 {
+    return Err("time-domain response requires a positive maximum frequency")
+  }
+  let step = match freq_step_hz {
+    Some(value) =>
+      if value <= 0.0 || !value.is_finite() {
+        return Err(
+          "frequency step must be positive and finite, got \{value} Hz",
+        )
+      } else {
+        value
+      }
+    None => (f_max - f_min) / (count - 1).to_double()
+  }
+  if step <= 0.0 || !step.is_finite() {
+    return Err("frequency step must be positive and finite")
+  }
+  let ratio = f_max / step
+  let k_max = if (ratio - ratio.round()).abs() < 1.0e-9 {
+    ratio.round().to_int()
+  } else {
+    ratio.floor().to_int()
+  }
+  if k_max < 1 {
+    return Err("frequency grid has no positive-frequency points")
+  }
+  let mut n = 1
+  while n < 2 * k_max + 1 {
+    n *= 2
+  }
+  let spectrum : Array[Complex] = Array::makei(n, fn(_) { Complex::zero() })
+  let tol = if f_max > 1.0 { f_max * 1.0e-9 } else { 1.0e-9 }
+  for k in 0..<(k_max + 1) {
+    let f = k.to_double() * step
+    if f >= f_min - tol && f <= f_max + tol {
+      let query = if f < f_min { f_min } else if f > f_max { f_max } else { f }
+      let value = match s.interpolate_at(query) {
+        Ok(matrix) => matrix[row][col]
+        Err(message) => return Err(message)
+      }
+      let sample = if k == 0 { Complex::new(value.re, 0.0) } else { value }
+      spectrum[k] = sample
+      if k >= 1 {
+        spectrum[n - k] = sample.conj()
+      }
+    }
+  }
+  let samples = match inverse_fft(spectrum) {
+    Ok(v) => v
+    Err(message) => return Err(message)
+  }
+  let dt = 1.0 / (n.to_double() * step)
+  let times = Array::makei(n, fn(i) { i.to_double() * dt })
+  let impulse = Array::makei(n, fn(i) { samples[i].re })
+  let step_response : Array[Double] = Array::makei(n, fn(_) { 0.0 })
+  let mut cumulative = 0.0
+  for i in 0..<n {
+    cumulative += impulse[i]
+    step_response[i] = cumulative
+  }
+  Ok({ dt, times, impulse, step: step_response, })
+}

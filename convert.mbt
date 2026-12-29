@@ -73,10 +73,20 @@ pub fn convert_matrix(
   to : ParamKind,
   z0 : Double,
 ) -> Result[Array[Array[Complex]], String] {
+  let n = matrix.length()
+  if n == 0 {
+    return Err("parameter matrix must be a non-empty square matrix")
+  }
+  for row in matrix {
+    if row.length() != n {
+      return Err(
+        "parameter matrix must be square with equal row lengths (ragged matrix)",
+      )
+    }
+  }
   if from == to {
     return Ok(matrix)
   }
-  let n = matrix.length()
   let identity = identity_matrix(n)
   match (from, to) {
     (S, Z) => {
@@ -151,8 +161,8 @@ pub fn s_to_abcd(
   s : Array[Array[Complex]],
   z0 : Double,
 ) -> Result[Array[Array[Complex]], String] {
-  if s.length() != 2 {
-    return Err("ABCD parameters are only defined for 2-port networks")
+  if !is_two_by_two(s) {
+    return Err("ABCD parameters are only defined for a 2x2 2-port S matrix")
   }
   let s11 = s[0][0]
   let s12 = s[0][1]
@@ -177,8 +187,8 @@ pub fn abcd_to_s(
   abcd : Array[Array[Complex]],
   z0 : Double,
 ) -> Result[Array[Array[Complex]], String] {
-  if abcd.length() != 2 {
-    return Err("ABCD parameters are only defined for 2-port networks")
+  if !is_two_by_two(abcd) {
+    return Err("ABCD parameters are only defined for a 2x2 2-port matrix")
   }
   let a = abcd[0][0]
   let b = abcd[0][1]
@@ -390,6 +400,14 @@ fn matrix_inverse(
   a : Array[Array[Complex]],
 ) -> Result[Array[Array[Complex]], String] {
   let n = a.length()
+  if n == 0 {
+    return Err("matrix must be a non-empty square matrix")
+  }
+  for row in a {
+    if row.length() != n {
+      return Err("matrix must be square with equal row lengths (ragged matrix)")
+    }
+  }
   // Augmented matrix [a | I], mutated in place.
   let aug : Array[Array[Complex]] = Array::makei(n, fn(i) {
     Array::makei(2 * n, fn(j) {

@@ -21,8 +21,8 @@ pub(all) struct Stability {
 /// Determinant of a 2-port S matrix: `Delta = S11 * S22 - S12 * S21`.
 /// Errors for non-2-port matrices.
 pub fn s_delta(s : Array[Array[Complex]]) -> Result[Complex, String] {
-  if s.length() != 2 {
-    return Err("Delta is only defined for 2-port S parameters")
+  if !is_two_by_two(s) {
+    return Err("Delta is only defined for a 2x2 2-port S matrix")
   }
   Ok(s[0][0] * s[1][1] - s[0][1] * s[1][0])
 }

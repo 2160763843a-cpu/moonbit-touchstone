@@ -10,6 +10,8 @@ pub fn abcd_to_s(Array[Array[Complex]], Double) -> Result[Array[Array[Complex]],
 
 pub fn available_gain(Array[Array[Complex]], Complex) -> Result[Double, String]
 
+pub fn available_gain_circle(Array[Array[Complex]], Double) -> Result[GainCircle, String]
+
 pub fn convert_matrix(Array[Array[Complex]], ParamKind, ParamKind, Double) -> Result[Array[Array[Complex]], String]
 
 pub fn format_fixed(Double, Int32) -> String
@@ -28,6 +30,8 @@ pub fn input_stability_circle(Array[Array[Complex]]) -> Result[StabilityCircle, 
 
 pub fn insertion_loss_db(Complex) -> Double
 
+pub fn inverse_fft(Array[Complex]) -> Result[Array[Complex], String]
+
 pub fn mixed_mode_to_s(MixedModeS) -> Result[Array[Array[Complex]], String]
 
 pub fn normalized_impedance(Complex, Double) -> Complex
@@ -41,6 +45,8 @@ pub fn parse_s2p(String) -> Result[Network, String]
 pub fn parse_touchstone(String, Int32) -> Result[Network, String]
 
 pub fn parse_touchstone_auto(String) -> Result[Network, String]
+
+pub fn power_gain_circle(Array[Array[Complex]], Double) -> Result[GainCircle, String]
 
 pub fn reflection_coefficient(Complex, Double) -> Result[Complex, String]
 
@@ -124,6 +130,12 @@ pub fn FreqUnit::name(Self) -> String
 pub fn FreqUnit::scale(Self) -> Double
 
 #derive(@debug.Debug)
+pub(all) struct GainCircle {
+  center : Complex
+  radius : Double
+}
+
+#derive(@debug.Debug)
 pub(all) struct MixedModeS {
   sdd : Array[Array[Complex]]
   sdc : Array[Array[Complex]]
@@ -143,6 +155,7 @@ pub(all) struct Network {
   reference_impedances : Array[Double]
 }
 pub fn Network::available_gain_at(Self, Int32, Complex) -> Result[Double, String]
+pub fn Network::available_gain_circle_at(Self, Int32, Double) -> Result[GainCircle, String]
 pub fn Network::available_gain_db_at(Self, Int32, Complex) -> Result[Double, String]
 pub fn Network::cascade(Self, Self) -> Result[Self, String]
 pub fn Network::check_band(Self, Double, Double, min_return_loss_db? : Double, max_insertion_loss_db? : Double) -> Result[BandCheck, String]
@@ -165,6 +178,7 @@ pub fn Network::noise_params_at(Self, Double) -> Result[NoiseParams, String]
 pub fn Network::param_at(Self, Int32, Int32, Int32) -> Complex?
 pub fn Network::param_interpolated_at(Self, Double, Int32, Int32) -> Result[Complex, String]
 pub fn Network::point_count(Self) -> Int32
+pub fn Network::power_gain_circle_at(Self, Int32, Double) -> Result[GainCircle, String]
 pub fn Network::reduce_to_one_port(Self, port? : Int32) -> Result[Self, String]
 pub fn Network::renormalize(Self, Double) -> Result[Self, String]
 pub fn Network::resample(Self, Array[Double]) -> Result[Self, String]
@@ -173,6 +187,7 @@ pub fn Network::smith_chart_csv(Self) -> Result[String, String]
 pub fn Network::stability_at(Self, Int32) -> Result[Stability, String]
 pub fn Network::stability_circles_at(Self, Int32) -> Result[StabilityCircles, String]
 pub fn Network::summary(Self) -> String
+pub fn Network::time_domain_response(Self, row? : Int32, col? : Int32, freq_step_hz? : Double) -> Result[TimeDomainResponse, String]
 pub fn Network::to_csv(Self) -> String
 pub fn Network::to_g(Self) -> Result[Self, String]
 pub fn Network::to_h(Self) -> Result[Self, String]
@@ -224,6 +239,15 @@ pub(all) struct StabilityCircles {
   input : StabilityCircle
   output : StabilityCircle
 }
+
+#derive(@debug.Debug)
+pub(all) struct TimeDomainResponse {
+  dt : Double
+  times : Array[Double]
+  impulse : Array[Double]
+  step : Array[Double]
+}
+pub fn TimeDomainResponse::to_csv(Self) -> String
 
 // Type aliases
 
