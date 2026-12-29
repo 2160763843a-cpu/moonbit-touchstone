@@ -98,6 +98,13 @@ pub fn Network::resample(
   self : Network,
   freqs_hz : Array[Double],
 ) -> Result[Network, String] {
+  for i in 1..<freqs_hz.length() {
+    if freqs_hz[i] <= freqs_hz[i - 1] {
+      return Err(
+        "resample target frequencies must be strictly increasing (point \{i})",
+      )
+    }
+  }
   let matrices : Array[Array[Array[Complex]]] = []
   for freq in freqs_hz {
     match self.interpolate_at(freq) {

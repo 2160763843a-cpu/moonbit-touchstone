@@ -1040,3 +1040,25 @@ test "noise data count mismatch and incomplete rows are errors" {
   )
   assert_eq(plain.noise.length(), 0)
 }
+
+///|
+test "degenerate networks error instead of panicking" {
+  // Fully isolated 2-port: S21 = 0, so ABCD does not exist.
+  let isolated = unwrap_network(
+    @moonbit-touchstone.parse_s2p(
+      "# GHz S RI R 50\n1.0  1 0  0 0  0 0  1 0\n2.0  1 0  0 0  0 0  1 0\n",
+    ),
+  )
+  assert_true(isolated.cascade(isolated) is Err(_))
+  assert_true(isolated.renormalize(75.0) is Err(_))
+  assert_true(isolated.deembed_left(isolated) is Err(_))
+  // Ideal open 1-port cannot renormalize through Z.
+  let open = unwrap_network(
+    @moonbit-touchstone.parse_s1p("# GHz S RI R 50\n1.0  1 0\n"),
+  )
+  assert_true(open.renormalize(75.0) is Err(_))
+  // Resample targets must be strictly increasing.
+  assert_true(isolated.resample([1.5e9, 1.2e9]) is Err(_))
+  assert_true(isolated.resample([1.0e9, 1.0e9]) is Err(_))
+  assert_true(isolated.resample([1.2e9, 1.5e9]) is Ok(_))
+}

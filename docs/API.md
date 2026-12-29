@@ -1,13 +1,15 @@
 # API 参考
 
 包名：`2160763843a-cpu/moonbit-touchstone`。所有可能失败的操作返回
-`Result[T, String]`，错误信息说明原因（含行号/频点下标），不 panic。
+`Result[T, String]`，错误信息说明原因（解析错误含行号，个别整体性错误如
+端口数不支持/无数据记录除外），不 panic。公开矩阵函数要求传入形状正确的
+方阵（1×1 或 2×2）。
 
 ## 数据类型
 
 | 类型 | 说明 |
 | --- | --- |
-| `Complex { re, im }` | 复数，运算符 `+ - * /` 与一元 `-` 重载；`Complex::new/real/zero/one/from_polar/from_polar_deg`，方法 `abs/abs_sq/arg/arg_deg/conj/reciprocal/scale/div_real/is_close` |
+| `Complex { re, im }` | 复数，运算符 `+ - * /` 与一元 `-` 重载；`Complex::new/real/zero/one/from_polar/from_polar_deg`，方法 `abs/abs_sq/arg/arg_deg/conj/reciprocal/scale/div_real/is_close`；常量 `imag_unit`（虚数单位 i） |
 | `ParamKind` | `S` / `Y` / `Z`，`name()` 返回 `"S"` 等 |
 | `DataFormat` | Touchstone 数据格式 `RI` / `MA` / `DB` |
 | `FreqUnit` | `Hz` / `KHz` / `MHz` / `GHz`，`name()` 与 `scale()`（每单位多少 Hz） |
@@ -26,7 +28,7 @@
 
 Touchstone 2.0 关键字行（1/2 端口）：`[Version]`、`[Number of Ports]`、
 `[Number of Frequencies]`、`[Number of Noise Frequencies]`、`[Reference]`
-（每端口一个实数阻抗，或实部/虚部对；各端口须为同一正实数，覆盖选项行的
+（每端口一个实数阻抗，或虚部为 0 的实部/虚部对，非零虚部报错；各端口须为同一正实数，覆盖选项行的
 `R` 值）、`[Matrix Format] Full`、`[Two-Port Data Order]`（`21_12` / `12_21`）、
 `[Network Data]`、`[Noise Data]`（解析为 `Network.noise`：频率、最小噪声系数 dB、最优源反射系数、归一化等效噪声电阻）、`[Begin Information]` /
 `[End Information]`（跳过）、`[End]`。声明的端口数与频点数会与实际数据核对，
@@ -45,7 +47,8 @@ Touchstone 2.0 关键字行（1/2 端口）：`[Version]`、`[Number of Ports]`�
 - `Network::interpolate_at(freq_hz)`：复数域线性插值整矩阵；
   越界报错（不外推），频点须严格递增。
 - `Network::param_interpolated_at(freq_hz, row, col)`：单个参数插值。
-- `Network::resample(freqs_hz)`：重采样到新频点，用于对齐不同扫频数据。
+- `Network::resample(freqs_hz)`：重采样到新频点，用于对齐不同扫频数据；
+  目标频点须严格递增，否则报错。
 
 ## 参数转换（convert.mbt）
 
@@ -55,7 +58,9 @@ Touchstone 2.0 关键字行（1/2 端口）：`[Version]`、`[Number of Ports]`�
 - `s_to_abcd(s, z0)` / `abcd_to_s(abcd, z0)`：2 端口 S ↔ ABCD。
 - `Network::cascade(other)`：两 2 端口级联（信号先过 `self`）；
   频点须一致，参考阻抗不同时自动重归一化。
-- `Network::renormalize(new_z0)`：换参考阻抗，物理网络不变。
+- `Network::renormalize(new_z0)`：换参考阻抗，物理网络不变，结果为 S 参数。
+  2 端口经 ABCD 实现，`S21 == 0` 的网络会报错；1 端口经 Z 实现，
+  理想开路（Γ = 1）会因奇异报错。`cascade`/`deembed` 同样要求非零传输。
 
 ## 去嵌入（deembed.mbt）
 

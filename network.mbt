@@ -43,7 +43,7 @@ pub(all) struct NoiseParams {
 /// A frequency-swept network-parameter dataset, as parsed from a
 /// Touchstone file.
 ///
-/// - `ports`: number of ports (1 or 2 in v0.1.0).
+/// - `ports`: number of ports (currently 1 or 2).
 /// - `z0`: reference impedance in ohms (the `R` value of the option line).
 /// - `kind`: whether `matrices` holds S, Y or Z parameters.
 /// - `freqs`: frequency points in Hz, in file order.

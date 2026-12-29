@@ -88,8 +88,8 @@ pub fn Complex::arg_deg(self : Complex) -> Double {
 }
 
 ///|
-/// Reciprocal `1 / z`. Returns infinity components for `z == 0`,
-/// following IEEE 754 division semantics (no panic).
+/// Reciprocal `1 / z`. For `z == 0` the components are NaN
+/// (0/0 under IEEE 754 division; no panic).
 pub fn Complex::reciprocal(self : Complex) -> Complex {
   let d = self.abs_sq()
   { re: self.re / d, im: -self.im / d, }

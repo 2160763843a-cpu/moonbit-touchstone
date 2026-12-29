@@ -53,7 +53,7 @@ moon run cmd/main -- examples/load-100ohm.s1p
 
 ```text
 import {
-  "2160763843a-cpu/moonbit-touchstone" @touchstone,
+  "2160763843a-cpu/moonbit-touchstone",
 }
 ```
 

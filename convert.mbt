@@ -175,7 +175,7 @@ pub fn Network::cascade(
     let tolerance = if f1 > 1.0 { f1 * 1.0e-9 } else { 1.0e-9 }
     if (f1 - f2).abs() > tolerance {
       return Err(
-        "cannot cascade: frequency mismatch at point \{i} (\{f1} Hz vs \{f2} Hz); interpolation is not supported in v0.1.0",
+        "cannot cascade: frequency mismatch at point \{i} (\{f1} Hz vs \{f2} Hz); cascade does not interpolate automatically; use resample first",
       )
     }
   }

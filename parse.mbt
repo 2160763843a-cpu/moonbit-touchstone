@@ -82,7 +82,7 @@ pub fn parse_touchstone(
 ) -> Result[Network, String] {
   if ports != 1 && ports != 2 {
     return Err(
-      "unsupported port count \{ports}: v0.1.0 supports 1-port (.s1p) and 2-port (.s2p) files",
+      "unsupported port count \{ports}: this library supports 1-port (.s1p) and 2-port (.s2p) files",
     )
   }
   let options = default_options()
