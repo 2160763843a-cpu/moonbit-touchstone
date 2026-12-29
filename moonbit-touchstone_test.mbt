@@ -1484,3 +1484,197 @@ test "in-band check handles 1-port RL only and rejects bad inputs" {
     load.check_band(1.0e9, 2.0e9, max_insertion_loss_db=3.0) is Err(_),
   )
 }
+
+///|
+fn assert_block_close(
+  actual : Array[Array[@moonbit-touchstone.Complex]],
+  expected : Array[Array[@moonbit-touchstone.Complex]],
+  tolerance : Double,
+) -> Unit raise {
+  for row in 0..<2 {
+    for col in 0..<2 {
+      assert_complex_close(actual[row][col], expected[row][col], tolerance)
+    }
+  }
+}
+
+///|
+test "mixed-mode S: matched differential pairs have pure Sdd and Scc" {
+  let z = c(0.0, 0.0)
+  let o = c(1.0, 0.0)
+  // Two independent through connections: ports 1-3 and ports 2-4.
+  let s = [[z, z, o, z], [z, z, z, o], [o, z, z, z], [z, o, z, z]]
+  let mixed = match @moonbit-touchstone.s_to_mixed_mode(s) {
+    Ok(v) => v
+    Err(message) => fail(message)
+  }
+  let through_2x2 = [[z, o], [o, z]]
+  let zero_2x2 = [[z, z], [z, z]]
+  assert_block_close(mixed.sdd, through_2x2, 1.0e-12)
+  assert_block_close(mixed.scc, through_2x2, 1.0e-12)
+  assert_block_close(mixed.sdc, zero_2x2, 1.0e-12)
+  assert_block_close(mixed.scd, zero_2x2, 1.0e-12)
+  // Round trip back to the original single-ended 4x4 matrix.
+  let back = match @moonbit-touchstone.mixed_mode_to_s(mixed) {
+    Ok(v) => v
+    Err(message) => fail(message)
+  }
+  for row in 0..<4 {
+    for col in 0..<4 {
+      assert_complex_close(back[row][col], s[row][col], 1.0e-12)
+    }
+  }
+}
+
+///|
+test "mixed-mode S: asymmetric coupling splits into Sdd/Sdc/Scd/Scc" {
+  let z = c(0.0, 0.0)
+  let o = c(1.0, 0.0)
+  // Only S31 = 1 (port 3 output from port 1 input).
+  // The orthonormal transform puts 0.5 in Sdd21, Sdc21, Scd21 and Scc21.
+  let s = [[z, z, z, z], [z, z, z, z], [o, z, z, z], [z, z, z, z]]
+  let mixed = match @moonbit-touchstone.s_to_mixed_mode(s) {
+    Ok(v) => v
+    Err(message) => fail(message)
+  }
+  let half = c(0.5, 0.0)
+  let expected = [[z, z], [half, z]]
+  assert_block_close(mixed.sdd, expected, 1.0e-12)
+  assert_block_close(mixed.sdc, expected, 1.0e-12)
+  assert_block_close(mixed.scd, expected, 1.0e-12)
+  assert_block_close(mixed.scc, expected, 1.0e-12)
+  // 4x4 mixed-mode matrix layout [D1, D2, C1, C2].
+  let mm = match mixed.to_matrix() {
+    Ok(v) => v
+    Err(message) => fail(message)
+  }
+  assert_complex_close(mm[1][0], half, 1.0e-12)
+  assert_complex_close(mm[1][2], half, 1.0e-12)
+  assert_complex_close(mm[3][0], half, 1.0e-12)
+  assert_complex_close(mm[3][2], half, 1.0e-12)
+  // Errors for invalid shapes and malformed blocks.
+  assert_true(@moonbit-touchstone.s_to_mixed_mode([[z, z], [z, z]]) is Err(_))
+  let ragged = [[z, z, z, z], [z, z, z, z], [z, z, z, z], [z, z, z]]
+  assert_true(@moonbit-touchstone.s_to_mixed_mode(ragged) is Err(_))
+  let bad_mixed : @moonbit-touchstone.MixedModeS = {
+    sdd: [[z, z], [z, z]],
+    sdc: [[z, z], [z, z]],
+    scd: [[z, z], [z, z]],
+    scc: [[z]],
+  }
+  assert_true(@moonbit-touchstone.mixed_mode_to_s(bad_mixed) is Err(_))
+  // Network convenience method on a 4-port S network.
+  let network : @moonbit-touchstone.Network = {
+    ports: 4,
+    z0: 50.0,
+    kind: @moonbit-touchstone.ParamKind::S,
+    freqs: [1.0e9],
+    matrices: [s],
+    noise: [],
+  }
+  match network.mixed_mode_at(0) {
+    Ok(via_network) => assert_block_close(via_network.sdd, expected, 1.0e-12)
+    Err(message) => fail(message)
+  }
+  assert_true(network.mixed_mode_at(2) is Err(_))
+  let two_port = unwrap_network(@moonbit-touchstone.parse_s2p(l_network_text()))
+  assert_true(two_port.mixed_mode_at(0) is Err(_))
+}
+
+///|
+test "Touchstone 2.0 writer round-trips keywords, data and noise" {
+  let text =
+    #|[Version] 2.0
+    #|# GHz S RI R 50
+    #|[Number of Ports] 2
+    #|[Number of Frequencies] 1
+    #|[Number of Noise Frequencies] 1
+    #|[Reference] 75 75
+    #|[Matrix Format] Full
+    #|[Network Data]
+    #|1.0  0.1 0  0.9 0  0.8 0  0.2 0
+    #|[Noise Data]
+    #|1.0  2.0 0.5 0.1 50
+    #|[End]
+  let network = unwrap_network(@moonbit-touchstone.parse_s2p(text))
+  let v2 = network.to_touchstone_v2()
+  assert_true(
+    v2.has_prefix("[Version] 2.0\n# GHz S RI R 75\n[Number of Ports] 2\n"),
+  )
+  assert_true(v2.contains("[Number of Frequencies] 1\n"))
+  assert_true(v2.contains("[Number of Noise Frequencies] 1\n"))
+  assert_true(v2.contains("[Reference] 75 75\n"))
+  assert_true(v2.contains("[Matrix Format] Full\n"))
+  assert_true(v2.contains("[Two-Port Data Order] 21_12\n"))
+  assert_true(v2.contains("[Network Data]\n"))
+  assert_true(v2.contains("[Noise Data]\n"))
+  assert_true(v2.has_suffix("[End]\n"))
+  let reparsed = unwrap_network(@moonbit-touchstone.parse_s2p(v2))
+  assert_eq(reparsed.ports, 2)
+  assert_eq(reparsed.z0, 75.0)
+  assert_eq(reparsed.kind, @moonbit-touchstone.ParamKind::S)
+  assert_eq(reparsed.point_count(), 1)
+  assert_complex_close(
+    reparsed.param_at(0, 0, 0).unwrap(),
+    c(0.1, 0.0),
+    1.0e-12,
+  )
+  assert_complex_close(
+    reparsed.param_at(0, 1, 0).unwrap(),
+    c(0.9, 0.0),
+    1.0e-12,
+  )
+  assert_complex_close(
+    reparsed.param_at(0, 0, 1).unwrap(),
+    c(0.8, 0.0),
+    1.0e-12,
+  )
+  assert_eq(reparsed.noise.length(), 1)
+  assert_close(reparsed.noise[0].freq, 1.0e9, 1.0e-3)
+  assert_close(reparsed.noise[0].nf_min_db, 2.0, 1.0e-12)
+  assert_complex_close(
+    reparsed.noise[0].gamma_opt,
+    network.noise[0].gamma_opt,
+    1.0e-9,
+  )
+  assert_close(reparsed.noise[0].rn_normalized, 50.0, 1.0e-12)
+  // Non-default format and unit also round-trip.
+  let ma_text = network.to_touchstone_v2(
+    format=@moonbit-touchstone.DataFormat::MA,
+    unit=@moonbit-touchstone.FreqUnit::MHz,
+  )
+  assert_true(ma_text.contains("# MHz S MA R 75\n"))
+  let ma_back = unwrap_network(@moonbit-touchstone.parse_s2p(ma_text))
+  assert_close(ma_back.freq_at(0).unwrap(), 1.0e9, 1.0e-3)
+  assert_complex_close(ma_back.param_at(0, 1, 0).unwrap(), c(0.9, 0.0), 1.0e-9)
+  assert_eq(ma_back.noise.length(), 1)
+  // A network without noise writes a zero noise count and no noise section.
+  let resistor = unwrap_network(
+    @moonbit-touchstone.parse_s2p(series_resistor_text()),
+  )
+  let plain_v2 = resistor.to_touchstone_v2()
+  assert_true(plain_v2.contains("[Number of Noise Frequencies] 0\n"))
+  assert_true(!plain_v2.contains("[Noise Data]\n"))
+  let plain_back = unwrap_network(@moonbit-touchstone.parse_s2p(plain_v2))
+  assert_eq(plain_back.noise.length(), 0)
+  assert_complex_close(
+    plain_back.param_at(0, 1, 0).unwrap(),
+    c(2.0 / 3.0, 0.0),
+    1.0e-12,
+  )
+  // 1-port v2 output has no two-port order line and parses back as .s1p.
+  let load = unwrap_network(
+    @moonbit-touchstone.parse_s1p(
+      "# GHz S RI R 50\n1.0  0.3333333333333333 0\n",
+    ),
+  )
+  let load_v2 = load.to_touchstone_v2()
+  assert_true(load_v2.contains("[Number of Ports] 1\n"))
+  assert_true(!load_v2.contains("[Two-Port Data Order]"))
+  let load_back = unwrap_network(@moonbit-touchstone.parse_s1p(load_v2))
+  assert_complex_close(
+    load_back.param_at(0, 0, 0).unwrap(),
+    c(1.0 / 3.0, 0.0),
+    1.0e-12,
+  )
+}
