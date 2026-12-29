@@ -2,6 +2,26 @@
 
 本项目遵循语义化版本号；以下按版本记录主要变更。
 
+## v0.11.0
+
+规范边角与独立验证证据。
+
+- Touchstone 2.0 `[Matrix Format]` 完整支持 `Full` / `Lower` / `Upper`：
+  三角格式按行含对角线读入并对称重建完整 N×N 矩阵；`to_touchstone_v2`
+  增加 `matrix_format~` 参数，支持 Full/Lower/Upper 写出往返
+  （三角写出假设矩阵对称；2 端口 Full 仍保持 `11 21 12 22` 特殊顺序）。
+- 输入严格校验与明确上限：新增公开常量 `MAX_PORTS = 32`、
+  `MAX_FREQUENCIES = 1000000`、`MAX_NOISE_FREQUENCIES = 1000000`、
+  `MAX_LINE_LENGTH = 65536`；端口数、声明/实际频点数、噪声点数、单行长度
+  超限均返回明确错误，并配测试覆盖。
+- 独立数值对照验证：新增 `tools/reference_check.py`（NumPy 手算标准公式；
+  环境未安装 scikit-rf 时自动回退并在 JSON 中记录引擎），生成
+  `evidence/reference.json`（同一组 1 GHz 复数 2 端口网络的 S→Z、S→Y、
+  级联、50→75 Ω 重归一化参考值）；新增 `docs/VALIDATION.md` 说明方法、容差
+  与结果；MoonBit 测试在 1e-9 绝对容差内逐元素断言一致。
+- 更新 README / README.en.md / docs/API.md，版本号 `0.11.0`
+  （共 78 个测试通过，原有 75 个无回归）。
+
 ## v0.10.0
 
 正式版打磨，不新增功能。

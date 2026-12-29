@@ -340,10 +340,10 @@ test "Touchstone 2.0 declaration mismatches are errors" {
     Ok(_) => fail("expected parse error")
     Err(message) => assert_true(message.contains("Reference"), msg=message)
   }
-  let lower = @moonbit-touchstone.parse_s2p(
-    "[Version] 2.0\n[Matrix Format] Lower\n# GHz S RI R 50\n1.0 0 0 1 0 1 0 0 0\n",
+  let bad_matrix_format = @moonbit-touchstone.parse_s2p(
+    "[Version] 2.0\n[Matrix Format] Diagonal\n# GHz S RI R 50\n1.0 0 0 1 0 1 0 0 0\n",
   )
-  match lower {
+  match bad_matrix_format {
     Ok(_) => fail("expected parse error")
     Err(message) => assert_true(message.contains("Matrix Format"), msg=message)
   }
@@ -2551,4 +2551,293 @@ test "N-port renormalization, reciprocity and passivity checks" {
   let ragged = [[c(0.1, 0.0), c(0.2, 0.0)], [c(0.2, 0.0)]]
   assert_true(@moonbit-touchstone.is_reciprocal(ragged) is Err(_))
   assert_true(@moonbit-touchstone.is_passive(ragged) is Err(_))
+}
+
+///|
+test "Touchstone 2.0 Lower/Upper triangular matrices parse and round trip" {
+  let a = 0.7071067811865476
+  let z = c(0.0, 0.0)
+  let a0 = c(a, 0.0)
+  let expected3 = [[z, a0, a0], [a0, z, z], [a0, z, z]]
+  // 3-port splitter, lower triangle row-wise: [S11, S21, S22, S31, S32, S33].
+  let lower3 =
+    #|[Version] 2.0
+    #|# GHz S RI R 50
+    #|[Number of Ports] 3
+    #|[Number of Frequencies] 1
+    #|[Reference] 50 50 50
+    #|[Matrix Format] Lower
+    #|[Network Data]
+    #|1.0  0 0  0.7071067811865476 0  0 0  0.7071067811865476 0  0 0  0 0
+    #|[End]
+  // 3-port splitter, upper triangle row-wise: [S11, S12, S13, S22, S23, S33].
+  let upper3 =
+    #|[Version] 2.0
+    #|# GHz S RI R 50
+    #|[Number of Ports] 3
+    #|[Number of Frequencies] 1
+    #|[Reference] 50 50 50
+    #|[Matrix Format] Upper
+    #|[Network Data]
+    #|1.0  0 0  0.7071067811865476 0  0.7071067811865476 0  0 0  0 0  0 0
+    #|[End]
+  for text in [lower3, upper3] {
+    let network = unwrap_network(@moonbit-touchstone.parse_s3p(text))
+    assert_eq(network.ports, 3)
+    for row in 0..<3 {
+      for col in 0..<3 {
+        assert_complex_close(
+          network.param_at(0, row, col).unwrap(),
+          expected3[row][col],
+          1.0e-12,
+        )
+      }
+    }
+  }
+  let splitter = unwrap_network(@moonbit-touchstone.parse_s3p(lower3))
+  let lower_written = splitter.to_touchstone_v2(
+    matrix_format=@moonbit-touchstone.MatrixFormat::Lower,
+  )
+  assert_true(lower_written.contains("[Matrix Format] Lower\n"))
+  let lower_back = unwrap_network(@moonbit-touchstone.parse_s3p(lower_written))
+  for row in 0..<3 {
+    for col in 0..<3 {
+      assert_complex_close(
+        lower_back.param_at(0, row, col).unwrap(),
+        expected3[row][col],
+        1.0e-12,
+      )
+    }
+  }
+  let upper_written = splitter.to_touchstone_v2(
+    matrix_format=@moonbit-touchstone.MatrixFormat::Upper,
+  )
+  assert_true(upper_written.contains("[Matrix Format] Upper\n"))
+  let upper_back = unwrap_network(@moonbit-touchstone.parse_s3p(upper_written))
+  for row in 0..<3 {
+    for col in 0..<3 {
+      assert_complex_close(
+        upper_back.param_at(0, row, col).unwrap(),
+        expected3[row][col],
+        1.0e-12,
+      )
+    }
+  }
+  // 2-port triangular layout: Lower [S11, S21, S22] / Upper [S11, S12, S22].
+  let lower2 =
+    #|[Version] 2.0
+    #|# GHz S RI R 50
+    #|[Number of Ports] 2
+    #|[Number of Frequencies] 1
+    #|[Matrix Format] Lower
+    #|[Network Data]
+    #|1.0  0.3333333333333333 0  0.6666666666666666 0  0.3333333333333333 0
+    #|[End]
+  let two_lower = unwrap_network(@moonbit-touchstone.parse_s2p(lower2))
+  assert_complex_close(
+    two_lower.param_at(0, 0, 1).unwrap(),
+    c(2.0 / 3.0, 0.0),
+    1.0e-12,
+  )
+  assert_complex_close(
+    two_lower.param_at(0, 1, 0).unwrap(),
+    c(2.0 / 3.0, 0.0),
+    1.0e-12,
+  )
+  // 4-port coupler upper-triangle round trip.
+  let coupler = unwrap_network(
+    @moonbit-touchstone.parse_s4p(four_port_coupler_text()),
+  )
+  let coupler_upper = coupler.to_touchstone_v2(
+    matrix_format=@moonbit-touchstone.MatrixFormat::Upper,
+  )
+  assert_true(coupler_upper.contains("[Matrix Format] Upper\n"))
+  let coupler_back = unwrap_network(
+    @moonbit-touchstone.parse_s4p(coupler_upper),
+  )
+  assert_coupler_matrix(coupler_back, 1.0e-12)
+}
+
+///|
+test "input validation limits produce clear errors" {
+  let too_many_ports = @moonbit-touchstone.parse_touchstone(
+    "# GHz S RI R 50\n1.0 0 0\n",
+    @moonbit-touchstone.MAX_PORTS + 1,
+  )
+  match too_many_ports {
+    Ok(_) => fail("expected port count limit error")
+    Err(message) => assert_true(message.contains("maximum"), msg=message)
+  }
+  let zero_ports = @moonbit-touchstone.parse_touchstone("", 0)
+  match zero_ports {
+    Ok(_) => fail("expected zero port error")
+    Err(message) => assert_true(message.contains("at least 1"), msg=message)
+  }
+  let too_many_freq = @moonbit-touchstone.MAX_FREQUENCIES + 1
+  let freq_text = "[Version] 2.0\n# GHz S RI R 50\n[Number of Ports] 1\n[Number of Frequencies] \{too_many_freq}\n[Network Data]\n1.0 0 0\n[End]\n"
+  match @moonbit-touchstone.parse_s1p(freq_text) {
+    Ok(_) => fail("expected frequency count limit error")
+    Err(message) =>
+      assert_true(
+        message.contains("Number of Frequencies") && message.contains("maximum"),
+        msg=message,
+      )
+  }
+  let too_many_noise = @moonbit-touchstone.MAX_NOISE_FREQUENCIES + 1
+  let noise_text = "[Version] 2.0\n# GHz S RI R 50\n[Number of Ports] 2\n[Number of Noise Frequencies] \{too_many_noise}\n[Network Data]\n1.0 0 0 1 0 1 0 0 0\n[End]\n"
+  match @moonbit-touchstone.parse_s2p(noise_text) {
+    Ok(_) => fail("expected noise frequency count limit error")
+    Err(message) =>
+      assert_true(
+        message.contains("Number of Noise Frequencies") &&
+        message.contains("maximum"),
+        msg=message,
+      )
+  }
+  let sb = StringBuilder()
+  sb.write_string("# GHz S RI R 50\n! ")
+  let limit = @moonbit-touchstone.MAX_LINE_LENGTH + 1
+  for _ in 0..<limit {
+    sb.write_string("a")
+  }
+  sb.write_string("\n1.0 0 0\n")
+  match @moonbit-touchstone.parse_s1p(sb.to_string()) {
+    Ok(_) => fail("expected line length limit error")
+    Err(message) =>
+      assert_true(
+        message.contains("line length") || message.contains("maximum"),
+        msg=message,
+      )
+  }
+}
+
+///|
+test "independent NumPy reference values match MoonBit computations" {
+  // Reference values were generated by tools/reference_check.py and stored
+  // in evidence/reference.json; see docs/VALIDATION.md (tolerance 1e-9).
+  let s_a = [[c(0.20, 0.10), c(0.05, -0.03)], [c(0.75, 0.20), c(-0.10, 0.08)]]
+  let s_b = [[c(-0.15, 0.05), c(0.10, 0.02)], [c(0.60, -0.15), c(0.25, -0.10)]]
+  let network_a : @moonbit-touchstone.Network = {
+    ports: 2,
+    z0: 50.0,
+    kind: @moonbit-touchstone.ParamKind::S,
+    freqs: [1.0e9],
+    matrices: [s_a],
+    noise: [],
+    reference_impedances: [50.0, 50.0],
+  }
+  let network_b : @moonbit-touchstone.Network = {
+    ports: 2,
+    z0: 50.0,
+    kind: @moonbit-touchstone.ParamKind::S,
+    freqs: [1.0e9],
+    matrices: [s_b],
+    noise: [],
+    reference_impedances: [50.0, 50.0],
+  }
+  let expected_a_z = [
+    [
+      c(79.72310663450736, 15.630997853316764),
+      c(6.494085217499927, -2.3551058990630755),
+    ],
+    [
+      c(82.67783119729344, 40.256451102429565),
+      c(45.29196365726332, 6.505313374348859),
+    ],
+  ]
+  let expected_a_y = [
+    [
+      c(0.01432437321963937, -0.0035132601692741037),
+      c(-0.0016576521728431408, 0.001486673754311486),
+    ],
+    [
+      c(-0.029568511899906544, -0.002071609516644193),
+      c(0.025717587582008806, -0.004934313208584102),
+    ],
+  ]
+  let expected_b_z = [
+    [
+      c(43.532894651296736, 3.0709782232077236),
+      c(12.553149339797045, 1.2299210418226694),
+    ],
+    [
+      c(71.99397889400421, -25.848993537560396),
+      c(90.91315518345174, -20.315113725628173),
+    ],
+  ]
+  let expected_b_y = [
+    [
+      c(0.02983453049607168, -0.003014660682256449),
+      c(-0.003965125834591919, -0.0008733897001239844),
+    ],
+    [
+      c(-0.023999393699527596, 0.005507229291049491),
+      c(0.013796297901576233, 0.002647115788034581),
+    ],
+  ]
+  let expected_cascade = [
+    [
+      c(0.19410650954099007, 0.10419634917876962),
+      c(0.005625862368536653, -0.0021189480892468715),
+    ],
+    [
+      c(0.4853256814627813, -0.0007588843123026299),
+      c(0.24396719166811467, -0.09449690824909802),
+    ],
+  ]
+  let expected_a_renorm = [
+    [
+      c(0.006857591630360886, 0.102075238636108),
+      c(0.0501212448548775, -0.02766515024092455),
+    ],
+    [
+      c(0.7288048811054972, 0.2227906544689399),
+      c(-0.28678871081654544, 0.07182986067156047),
+    ],
+  ]
+  let expected_b_renorm = [
+    [
+      c(-0.3282172049577608, 0.0446460663398411),
+      c(0.09855556440785299, 0.01853572759874602),
+    ],
+    [
+      c(0.5882819054244002, -0.1542753621041834),
+      c(0.06340564291355828, -0.10736893945121814),
+    ],
+  ]
+  assert_block_close(
+    unwrap_network(network_a.to_z()).matrix_at(0).unwrap(),
+    expected_a_z,
+    1.0e-9,
+  )
+  assert_block_close(
+    unwrap_network(network_a.to_y()).matrix_at(0).unwrap(),
+    expected_a_y,
+    1.0e-9,
+  )
+  assert_block_close(
+    unwrap_network(network_b.to_z()).matrix_at(0).unwrap(),
+    expected_b_z,
+    1.0e-9,
+  )
+  assert_block_close(
+    unwrap_network(network_b.to_y()).matrix_at(0).unwrap(),
+    expected_b_y,
+    1.0e-9,
+  )
+  assert_block_close(
+    unwrap_network(network_a.cascade(network_b)).matrix_at(0).unwrap(),
+    expected_cascade,
+    1.0e-9,
+  )
+  assert_block_close(
+    unwrap_network(network_a.renormalize(75.0)).matrix_at(0).unwrap(),
+    expected_a_renorm,
+    1.0e-9,
+  )
+  assert_block_close(
+    unwrap_network(network_b.renormalize(75.0)).matrix_at(0).unwrap(),
+    expected_b_renorm,
+    1.0e-9,
+  )
 }

@@ -25,6 +25,7 @@
 | `Complex { re, im }` | 复数，运算符 `+ - * /` 与一元 `-` 重载；`Complex::new/real/zero/one/from_polar/from_polar_deg`，方法 `abs/abs_sq/arg/arg_deg/conj/reciprocal/scale/div_real/is_close`；常量 `imag_unit`（虚数单位 i） |
 | `ParamKind` | `S` / `Y` / `Z` / `H` / `G`，`name()` 返回 `"S"` 等；H/G 为 2 端口混合参数 |
 | `DataFormat` | Touchstone 数据格式 `RI` / `MA` / `DB` |
+| `MatrixFormat` | Touchstone 2.0 矩阵存储格式 `Full` / `Lower` / `Upper`，`name()` 返回 `"Full"` 等 |
 | `FreqUnit` | `Hz` / `KHz` / `MHz` / `GHz`，`name()` 与 `scale()`（每单位多少 Hz） |
 | `Network { ports, z0, kind, freqs, matrices, noise, reference_impedances }` | 扫频数据集；`freqs` 单位 Hz，`matrices[i]` 为行主序参数矩阵（2 端口即 `[[S11, S12], [S21, S22]]`）；`noise` 为 Touchstone 2.0 噪声参数（无则为空）；`reference_impedances` 为每端口参考阻抗（无 `[Reference]` 时各端口等于 `z0`） |
 | `Network::has_uniform_reference()` | 所有端口参考阻抗是否相同；不同时依赖单一参考阻抗的转换/级联/重归一化/去嵌入/混合模式操作会返回错误 |
@@ -48,31 +49,48 @@
 
 支持选项行 `# 单位 参数 格式 R 阻抗`（缺省 GHz/S/MA/50Ω，大小写不敏感；参数支持 S/Y/Z/H/G，H/G 仅限 2 端口）、
 `!` 注释、跨行续行、Fortran `D` 指数。数据排布：1 端口读 `S11`；
-2 端口按规范特殊顺序 `11 21 12 22` 读入；3 端口及以上按 N×N 矩阵
+2 端口按规范特殊顺序 `11 21 12 22` 读入；3 端口及以上 Full 格式按 N×N 矩阵
 行主序 `S11 S12 ... S1N S21 ... SNN` 跨行续写读入。
 
 Touchstone 2.0 关键字行（支持 N 端口，含 `[Number of Ports] > 2` 的 `[Network Data]`）：
 `[Version]`、`[Number of Ports]`、
 `[Number of Frequencies]`、`[Number of Noise Frequencies]`、`[Reference]`
-（每端口一个实数阻抗，或虚部为 0 的实部/虚部对，非零虚部报错；各端口可取不同的正实数，保存到 `Network.reference_impedances`，`z0` 取端口 1 的值，覆盖选项行的 `R` 值）、`[Matrix Format] Full`、`[Two-Port Data Order]`（`21_12` / `12_21`，仅 2 端口）、
+（每端口一个实数阻抗，或虚部为 0 的实部/虚部对，非零虚部报错；各端口可取不同的正实数，保存到 `Network.reference_impedances`，`z0` 取端口 1 的值，覆盖选项行的 `R` 值）、
+`[Matrix Format]`（`Full` / `Lower` / `Upper`）、`[Two-Port Data Order]`（`21_12` / `12_21`，仅 2 端口）、
 `[Network Data]`、`[Noise Data]`（解析为 `Network.noise`：频率、最小噪声系数 dB、最优源反射系数、归一化等效噪声电阻）、`[Begin Information]` /
 `[End Information]`（跳过）、`[End]`。声明的端口数与频点数会与实际数据核对，
-不一致返回带行号的错误；`[Matrix Format] Lower/Upper` 暂不支持，返回明确错误。
+不一致返回带行号的错误。
+
+矩阵格式：`Full` 为完整矩阵（2 端口保持 `11 21 12 22` 特殊顺序）；
+`Lower` 仅存下三角（含对角线，按行 `S11; S21 S22; S31 S32 S33; ...`）；
+`Upper` 仅存上三角（含对角线，按行 `S11 S12 ... S1N; S22 ... S2N; ...`）；
+三角格式按对称矩阵重建被省略的另一半（N=2 时 Lower 为 3 对、Upper 为 3 对）。
+
+### 输入限制
+
+为避免异常输入导致无界内存/时间消耗，解析器设置明确上限，超限返回带行号或
+说明的 `Err`（常量在 `parse.mbt` 公开）：
+
+- `MAX_PORTS = 32`：端口数超过上限报错；
+- `MAX_FREQUENCIES = 1000000`：`[Number of Frequencies]` 声明或实际频点数超限报错；
+- `MAX_NOISE_FREQUENCIES = 1000000`：噪声频点数超限报错；
+- `MAX_LINE_LENGTH = 65536`：任意输入行长度超限报错（含注释行与信息段）。
 
 ## 写出（write.mbt / write_v2.mbt）
 
 - `Network::to_touchstone(format~=RI, unit~=GHz)`：序列化回 Touchstone 1.0
   文本，可选 RI/MA/DB 格式与频率单位；与解析器往返一致。
   DB 格式下零模值写为 `-300` dB。
-- `Network::to_touchstone_v2(format~=RI, unit~=GHz)`：写出 Touchstone 2.0
-  文本，包含 `[Version] 2.0`、选项行、`[Number of Ports]`、
+- `Network::to_touchstone_v2(format~=RI, unit~=GHz, matrix_format~=Full)`：
+  写出 Touchstone 2.0 文本，包含 `[Version] 2.0`、选项行、`[Number of Ports]`、
   `[Number of Frequencies]`、`[Number of Noise Frequencies]`、`[Reference]`
   （每端口参考阻抗，保留 `Network.reference_impedances` 中的每端口值）、
-  `[Matrix Format] Full`、2 端口的 `[Two-Port Data Order] 21_12`、
-  `[Network Data]`、数据记录（2 端口 `11 21 12 22` 顺序，3+ 端口行主序）、
+  `[Matrix Format] {Full|Lower|Upper}`、2 端口的 `[Two-Port Data Order] 21_12`、
+  `[Network Data]`、数据记录（Full：2 端口 `11 21 12 22` 特殊顺序、3+ 端口行主序；
+  Lower/Upper：按行三角包含对角线，适用于对称矩阵，省略另一半）、
   可选的 `[Noise Data]`（频率、NFmin dB、|Γopt|、∠Γopt 度、归一化 Rn）和 `[End]`；
   支持 N 端口（`[Number of Ports] > 2`）数据往返，可被 `parse_s1p` / `parse_s2p` /
-  `parse_s3p` / `parse_s4p` / `parse_touchstone(text, ports)` 读回，包括噪声参数和每端口参考阻抗。
+  `parse_s3p` / `parse_s4p` / `parse_touchstone(text, ports)` 读回，包括三角矩阵、噪声参数和每端口参考阻抗。
 
 ## 数据访问（network.mbt）
 

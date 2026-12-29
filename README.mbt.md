@@ -21,7 +21,8 @@ MoonBit 生态此前没有现成的 Touchstone 解析与分析库，本项目填
   提供 `parse_s3p` / `parse_s4p` 便捷入口和任意 N 的 `parse_touchstone(text, ports)`。
   2.0 关键字行支持 `[Version]`、`[Number of Ports]`、`[Number of Frequencies]`、
   `[Reference]`（覆盖选项行 `R` 值，支持每端口不同实参考阻抗并保存到
-  `Network.reference_impedances`，v2 写出保留）、`[Matrix Format] Full`、
+  `Network.reference_impedances`，v2 写出保留）、`[Matrix Format]`
+  （`Full` / `Lower` / `Upper`；三角格式按行含对角线并对称补全）、
   `[Two-Port Data Order]`（`21_12` / `12_21`，2 端口专用）、`[Network Data]`、
   `[Noise Data]`（解析为噪声参数）、信息段跳过、`[End]`，声明的端口数与频点数
   会与数据核对。解析错误返回带行号的 `Err`，不 panic。
@@ -67,7 +68,9 @@ MoonBit 生态此前没有现成的 Touchstone 解析与分析库，本项目填
   `TimeDomainResponse { dt, times, impulse, step }`，
   `TimeDomainResponse::to_csv()` 导出 `time_s,impulse,step` 序列。
 - **健壮性**：公开矩阵函数对 ragged/空矩阵返回明确错误而不崩溃；
-  `group_delay` 在 S21 = 0 时有明确的未定义错误。
+  `group_delay` 在 S21 = 0 时有明确的未定义错误；解析输入有明确上限：
+  端口数 ≤ 32、频点数/噪声点数 ≤ 1,000,000、单行长度 ≤ 65,536 字符，
+  超限返回明确错误。
 - **导出**：CSV 字符串、JSON 字符串、人类可读 summary 报告、
   Smith 圆图轨迹 CSV（gamma 轨迹 + 输入阻抗 + 归一化阻抗）、时域 CSV。
 
@@ -195,7 +198,7 @@ test "v0.6 demo: mixed-mode S and Touchstone 2.0 round trip" {
 | 数据 | `Network::point_count / freq_at / matrix_at / param_at / freq_min / freq_max` |
 | 转换 | `Network::to_s / to_y / to_z / to_h / to_g / to_kind`、`convert_matrix`、`s_to_abcd`、`abcd_to_s`、`s_to_h / h_to_s / s_to_g / g_to_s` |
 | 混合模式 | `s_to_mixed_mode`、`mixed_mode_to_s`、`MixedModeS { sdd, sdc, scd, scc }`、`Network::mixed_mode_at(index)` |
-| 写出 | `Network::to_touchstone(format~, unit~)`、`Network::to_touchstone_v2(format~, unit~)`、`FreqUnit` |
+| 写出 | `Network::to_touchstone(format~, unit~)`、`Network::to_touchstone_v2(format~, unit~, matrix_format~)`、`FreqUnit`、`MatrixFormat` |
 | 插值 | `Network::interpolate_at / param_interpolated_at / resample` |
 | 组合 | `Network::cascade(other)`、`Network::renormalize(new_z0)`、`Network::deembed_left / deembed_right(fixture)`、`Network::reduce_to_one_port(port~)`、`Network::select_ports(ports)` |
 | N 端口 | `Network::select_ports(ports)`、N 端口 `renormalize`、`is_reciprocal`、`is_passive`、`Network::is_reciprocal / is_passive` |
@@ -230,6 +233,14 @@ H/G 混合参数、端口约简与频带内指标检查、混合模式 S（Sdd/S
 N 端口重归一化、互易性与无源性），以及 ragged 矩阵与 S21=0 群时延的健壮性测试。
 GitHub Actions 在 Ubuntu / macOS /
 Windows 三平台跑 `moon check --deny-warn`、格式检查与全目标测试。
+
+## 独立数值验证
+
+`tools/reference_check.py` 用 NumPy 手算标准公式（环境未安装 scikit-rf 时按
+约定回退；脚本记录实际引擎），对同一组 1 GHz 复数 2 端口网络生成 S→Z、
+S→Y、级联和 50→75 Ω 重归一化参考值到 `evidence/reference.json`；
+MoonBit 测试在 **1e-9** 绝对容差内逐元素断言一致。方法与复现命令见
+[docs/VALIDATION.md](docs/VALIDATION.md)。当前共 **78** 个测试通过。
 
 ## 路线图
 

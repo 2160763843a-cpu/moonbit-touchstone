@@ -12,6 +12,41 @@ pub(all) enum DataFormat {
 }
 
 ///|
+/// Touchstone 2.0 matrix storage layout: full N×N, lower triangular
+/// (row-wise including diagonal; upper half reconstructed by symmetry),
+/// or upper triangular (row-wise including diagonal; lower half by
+/// symmetry).
+#derive(Debug, Eq)
+pub(all) enum MatrixFormat {
+  Full
+  Lower
+  Upper
+}
+
+///|
+/// Touchstone `[Matrix Format]` keyword spelling.
+pub fn MatrixFormat::name(self : MatrixFormat) -> String {
+  match self {
+    Full => "Full"
+    Lower => "Lower"
+    Upper => "Upper"
+  }
+}
+
+///|
+/// Hard input limits for parsing (clear errors instead of unbounded work).
+pub const MAX_PORTS : Int32 = 32
+
+///|
+pub const MAX_FREQUENCIES : Int32 = 1000000
+
+///|
+pub const MAX_NOISE_FREQUENCIES : Int32 = 1000000
+
+///|
+pub const MAX_LINE_LENGTH : Int32 = 65536
+
+///|
 /// Options from the Touchstone option line (`# GHz S MA R 50`).
 /// Defaults follow the Touchstone 1.0 specification: GHz, S parameters,
 /// MA format, 50 ohm reference.
@@ -32,6 +67,8 @@ priv struct ParseOptions {
   mut expected_frequencies : Int32
   // Touchstone 2.0 `[Number of Noise Frequencies]`, -1 when not declared.
   mut expected_noise_frequencies : Int32
+  // Touchstone 2.0 `[Matrix Format]` (Full/Lower/Upper).
+  mut matrix_format : MatrixFormat
 }
 
 ///|
@@ -46,6 +83,7 @@ fn default_options() -> ParseOptions {
     two_port_order_12_21: false,
     expected_frequencies: -1,
     expected_noise_frequencies: -1,
+    matrix_format: Full,
   }
 }
 
@@ -90,6 +128,11 @@ pub fn parse_touchstone(
   if ports < 1 {
     return Err("unsupported port count \{ports}: port count must be at least 1")
   }
+  if ports > MAX_PORTS {
+    return Err(
+      "unsupported port count \{ports}: maximum supported is \{MAX_PORTS} ports",
+    )
+  }
   let options = default_options()
   let mut seen_option_line = false
   let mut seen_data = false
@@ -100,6 +143,11 @@ pub fn parse_touchstone(
   let lines = Array::from_iter(text.split("\n"))
   for line_index, raw_line in lines {
     let line_no = line_index + 1
+    if raw_line.length() > MAX_LINE_LENGTH {
+      return Err(
+        "line \{line_no}: line length \{raw_line.length()} exceeds maximum \{MAX_LINE_LENGTH} characters",
+      )
+    }
     // Strip `!` comments (whole-line or trailing).
     let without_comment = match raw_line.split_once("!") {
       Some((before, _)) => before
@@ -196,6 +244,11 @@ pub fn parse_touchstone_auto(text : String) -> Result[Network, String] {
   let mut first_data_tokens = 0
   let mut in_information = false
   for raw_line in lines {
+    if raw_line.length() > MAX_LINE_LENGTH {
+      return Err(
+        "line length \{raw_line.length()} exceeds maximum \{MAX_LINE_LENGTH} characters",
+      )
+    }
     let without_comment = match raw_line.split_once("!") {
       Some((before, _)) => before
       None => raw_line
@@ -313,6 +366,10 @@ fn parse_keyword_line(
         Err(message) => return Err(message)
       }
       match parse_count(rest) {
+        Some(declared) if declared > MAX_PORTS =>
+          Err(
+            "line \{line_no}: [Number of Ports] \{declared} exceeds maximum \{MAX_PORTS}",
+          )
         Some(declared) if declared == ports => Ok(Header)
         Some(declared) =>
           Err(
@@ -328,6 +385,10 @@ fn parse_keyword_line(
         Err(message) => return Err(message)
       }
       match parse_count(rest) {
+        Some(count) if count > MAX_FREQUENCIES =>
+          Err(
+            "line \{line_no}: [Number of Frequencies] \{count} exceeds maximum \{MAX_FREQUENCIES}",
+          )
         Some(count) => {
           options.expected_frequencies = count
           Ok(Header)
@@ -344,6 +405,10 @@ fn parse_keyword_line(
         Err(message) => return Err(message)
       }
       match parse_count(rest) {
+        Some(count) if count > MAX_NOISE_FREQUENCIES =>
+          Err(
+            "line \{line_no}: [Number of Noise Frequencies] \{count} exceeds maximum \{MAX_NOISE_FREQUENCIES}",
+          )
         Some(count) => {
           options.expected_noise_frequencies = count
           Ok(Header)
@@ -374,11 +439,19 @@ fn parse_keyword_line(
         Ok(_) => ()
         Err(message) => return Err(message)
       }
-      if rest.to_upper() == "FULL" {
+      let format = rest.to_upper()
+      if format == "FULL" {
+        options.matrix_format = Full
+        Ok(Header)
+      } else if format == "LOWER" {
+        options.matrix_format = Lower
+        Ok(Header)
+      } else if format == "UPPER" {
+        options.matrix_format = Upper
         Ok(Header)
       } else {
         Err(
-          "line \{line_no}: [Matrix Format] \{rest} is not supported yet (only Full)",
+          "line \{line_no}: invalid [Matrix Format] '\{rest}' (expected Full, Lower or Upper)",
         )
       }
     }
@@ -560,15 +633,20 @@ fn parse_option_line(
 
 ///|
 /// Turn the flat token stream into frequency points and matrices.
-/// A record is `1 + 2 * ports^2` numbers; records may span lines, which
-/// is why tokenization happens before record assembly.
+/// A record is `1 + 2 * pair_count` numbers where `pair_count` is
+/// `ports^2` for Full or `ports*(ports+1)/2` for Lower/Upper; records may
+/// span lines, which is why tokenization happens before record assembly.
 fn build_network(
   tokens : Array[Token],
   noise_tokens : Array[Token],
   ports : Int32,
   options : ParseOptions,
 ) -> Result[Network, String] {
-  let values_per_record = 1 + 2 * ports * ports
+  let pair_count = match options.matrix_format {
+    Full => ports * ports
+    Lower | Upper => ports * (ports + 1) / 2
+  }
+  let values_per_record = 1 + 2 * pair_count
   match options.kind {
     H | G =>
       if ports != 2 {
@@ -604,9 +682,11 @@ fn build_network(
         "line \{freq_token.line}: frequency must be finite and non-negative, got '\{freq_token.text}'",
       )
     }
-    // Value pairs in file order: 1-port [11]; 2-port [11, 21, 12, 22].
+    // Value pairs in file order: Full uses 1-port [11], 2-port
+    // [11, 21, 12, 22] and 3+ row-major; Lower/Upper use row-wise
+    // triangular entries including the diagonal.
     let pairs : Array[Complex] = []
-    for pair_index in 0..<(ports * ports) {
+    for pair_index in 0..<pair_count {
       let a_token = tokens[index + 1 + 2 * pair_index]
       let b_token = tokens[index + 2 + 2 * pair_index]
       let a = match parse_number(a_token.text) {
@@ -621,30 +701,67 @@ fn build_network(
       }
       pairs.push(pair_to_complex(a, b, options.format))
     }
-    let matrix = if ports == 1 {
-      [[pairs[0]]]
-    } else if ports == 2 {
-      if options.two_port_order_12_21 {
-        // Touchstone 2.0 [Two-Port Data Order] 12_21: file order is
-        // already row-major 11, 12, 21, 22.
-        [[pairs[0], pairs[1]], [pairs[2], pairs[3]]]
-      } else {
-        // File order 11, 21, 12, 22 -> row-major [[11, 12], [21, 22]].
-        [[pairs[0], pairs[2]], [pairs[1], pairs[3]]]
-      }
-    } else {
-      // Touchstone 3+ port files list the N*N matrix row-major, possibly
-      // continued across lines (tokens are already flattened above).
-      let n = ports
-      let m : Array[Array[Complex]] = Array::makei(n, fn(_) {
-        Array::makei(n, fn(_) { Complex::zero() })
-      })
-      for row in 0..<n {
-        for col in 0..<n {
-          m[row][col] = pairs[row * n + col]
+    let n = ports
+    let matrix = match options.matrix_format {
+      Full =>
+        if n == 1 {
+          [[pairs[0]]]
+        } else if n == 2 {
+          if options.two_port_order_12_21 {
+            // Touchstone 2.0 [Two-Port Data Order] 12_21: file order is
+            // already row-major 11, 12, 21, 22.
+            [[pairs[0], pairs[1]], [pairs[2], pairs[3]]]
+          } else {
+            // File order 11, 21, 12, 22 -> row-major [[11, 12], [21, 22]].
+            [[pairs[0], pairs[2]], [pairs[1], pairs[3]]]
+          }
+        } else {
+          // Touchstone 3+ port Full files list the N*N matrix row-major.
+          let m : Array[Array[Complex]] = Array::makei(n, fn(_) {
+            Array::makei(n, fn(_) { Complex::zero() })
+          })
+          for row in 0..<n {
+            for col in 0..<n {
+              m[row][col] = pairs[row * n + col]
+            }
+          }
+          m
         }
+      Lower => {
+        let m : Array[Array[Complex]] = Array::makei(n, fn(_) {
+          Array::makei(n, fn(_) { Complex::zero() })
+        })
+        let mut p = 0
+        for row in 0..<n {
+          for col in 0..<(row + 1) {
+            let value = pairs[p]
+            m[row][col] = value
+            m[col][row] = value
+            p += 1
+          }
+        }
+        m
       }
-      m
+      Upper => {
+        let m : Array[Array[Complex]] = Array::makei(n, fn(_) {
+          Array::makei(n, fn(_) { Complex::zero() })
+        })
+        let mut p = 0
+        for row in 0..<n {
+          for col in row..<n {
+            let value = pairs[p]
+            m[row][col] = value
+            m[col][row] = value
+            p += 1
+          }
+        }
+        m
+      }
+    }
+    if freqs.length() >= MAX_FREQUENCIES {
+      return Err(
+        "line \{freq_token.line}: number of frequency points exceeds maximum \{MAX_FREQUENCIES}",
+      )
     }
     freqs.push(freq)
     matrices.push(matrix)
@@ -708,6 +825,11 @@ fn build_noise(
     if freq < 0.0 || !freq.is_finite() {
       return Err(
         "line \{tokens[index].line}: noise frequency must be finite and non-negative, got '\{tokens[index].text}'",
+      )
+    }
+    if noise.length() >= MAX_NOISE_FREQUENCIES {
+      return Err(
+        "line \{tokens[index].line}: number of noise frequency points exceeds maximum \{MAX_NOISE_FREQUENCIES}",
       )
     }
     noise.push({

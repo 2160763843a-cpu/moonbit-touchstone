@@ -6,6 +6,14 @@ import {
 }
 
 // Values
+pub const MAX_FREQUENCIES : Int32 = 1000000
+
+pub const MAX_LINE_LENGTH : Int32 = 65536
+
+pub const MAX_NOISE_FREQUENCIES : Int32 = 1000000
+
+pub const MAX_PORTS : Int32 = 32
+
 pub fn abcd_to_s(Array[Array[Complex]], Double) -> Result[Array[Array[Complex]], String]
 
 pub fn available_gain(Array[Array[Complex]], Complex) -> Result[Double, String]
@@ -143,6 +151,14 @@ pub(all) struct GainCircle {
   radius : Double
 }
 
+#derive(Eq, @debug.Debug)
+pub(all) enum MatrixFormat {
+  Full
+  Lower
+  Upper
+}
+pub fn MatrixFormat::name(Self) -> String
+
 #derive(@debug.Debug)
 pub(all) struct MixedModeS {
   sdd : Array[Array[Complex]]
@@ -206,7 +222,7 @@ pub fn Network::to_json(Self) -> String
 pub fn Network::to_kind(Self, ParamKind) -> Result[Self, String]
 pub fn Network::to_s(Self) -> Result[Self, String]
 pub fn Network::to_touchstone(Self, format? : DataFormat, unit? : FreqUnit) -> String
-pub fn Network::to_touchstone_v2(Self, format? : DataFormat, unit? : FreqUnit) -> String
+pub fn Network::to_touchstone_v2(Self, format? : DataFormat, unit? : FreqUnit, matrix_format? : MatrixFormat) -> String
 pub fn Network::to_y(Self) -> Result[Self, String]
 pub fn Network::to_z(Self) -> Result[Self, String]
 pub fn Network::vswr_at(Self, Int32) -> Result[Double, String]
