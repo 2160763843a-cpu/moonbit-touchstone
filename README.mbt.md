@@ -49,7 +49,13 @@ moon run cmd/main -- examples/series-resistor.s2p
 moon run cmd/main -- examples/load-100ohm.s1p
 ```
 
-作为库引用（`moon.mod` 中声明依赖后，在 `moon.pkg` 里 import）：
+作为库引用（已发布到 [mooncakes](https://mooncakes.io/docs/2160763843a-cpu/moonbit-touchstone)）：
+
+```bash
+moon add 2160763843a-cpu/moonbit-touchstone
+```
+
+然后在 `moon.pkg` 里 import：
 
 ```text
 import {
