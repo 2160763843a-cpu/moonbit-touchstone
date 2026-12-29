@@ -33,5 +33,18 @@ pub fn Network::reduce_to_one_port(
   for matrix in s.matrices {
     matrices.push([[matrix[port][port]]])
   }
-  Ok({ ports: 1, z0: s.z0, kind: S, freqs: s.freqs, matrices, noise: [], })
+  let kept_z0 = if port < s.reference_impedances.length() {
+    s.reference_impedances[port]
+  } else {
+    s.z0
+  }
+  Ok({
+    ports: 1,
+    z0: kept_z0,
+    kind: S,
+    freqs: s.freqs,
+    matrices,
+    noise: [],
+    reference_impedances: [kept_z0],
+  })
 }

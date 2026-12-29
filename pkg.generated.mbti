@@ -8,6 +8,8 @@ import {
 // Values
 pub fn abcd_to_s(Array[Array[Complex]], Double) -> Result[Array[Array[Complex]], String]
 
+pub fn available_gain(Array[Array[Complex]], Complex) -> Result[Double, String]
+
 pub fn convert_matrix(Array[Array[Complex]], ParamKind, ParamKind, Double) -> Result[Array[Array[Complex]], String]
 
 pub fn format_fixed(Double, Int32) -> String
@@ -22,11 +24,15 @@ pub let imag_unit : Complex
 
 pub fn input_impedance(Complex, Double) -> Result[Complex, String]
 
+pub fn input_stability_circle(Array[Array[Complex]]) -> Result[StabilityCircle, String]
+
 pub fn insertion_loss_db(Complex) -> Double
 
 pub fn mixed_mode_to_s(MixedModeS) -> Result[Array[Array[Complex]], String]
 
 pub fn normalized_impedance(Complex, Double) -> Complex
+
+pub fn output_stability_circle(Array[Array[Complex]]) -> Result[StabilityCircle, String]
 
 pub fn parse_s1p(String) -> Result[Network, String]
 
@@ -51,6 +57,8 @@ pub fn s_to_h(Array[Array[Complex]], Double) -> Result[Array[Array[Complex]], St
 pub fn s_to_mixed_mode(Array[Array[Complex]]) -> Result[MixedModeS, String]
 
 pub fn stability(Array[Array[Complex]]) -> Result[Stability, String]
+
+pub fn stability_circles(Array[Array[Complex]]) -> Result[StabilityCircles, String]
 
 pub fn vswr(Complex) -> Double
 
@@ -132,7 +140,10 @@ pub(all) struct Network {
   freqs : Array[Double]
   matrices : Array[Array[Array[Complex]]]
   noise : Array[NoiseParams]
+  reference_impedances : Array[Double]
 }
+pub fn Network::available_gain_at(Self, Int32, Complex) -> Result[Double, String]
+pub fn Network::available_gain_db_at(Self, Int32, Complex) -> Result[Double, String]
 pub fn Network::cascade(Self, Self) -> Result[Self, String]
 pub fn Network::check_band(Self, Double, Double, min_return_loss_db? : Double, max_insertion_loss_db? : Double) -> Result[BandCheck, String]
 pub fn Network::deembed_left(Self, Self) -> Result[Self, String]
@@ -142,11 +153,15 @@ pub fn Network::freq_max(Self) -> Double?
 pub fn Network::freq_min(Self) -> Double?
 pub fn Network::group_delay_at(Self, Int32) -> Result[Double, String]
 pub fn Network::group_delays(Self) -> Result[Array[Double], String]
+pub fn Network::has_uniform_reference(Self) -> Bool
 pub fn Network::input_impedance_at(Self, Int32, port? : Int32) -> Result[Complex, String]
 pub fn Network::insertion_loss_at(Self, Int32) -> Result[Double, String]
 pub fn Network::interpolate_at(Self, Double) -> Result[Array[Array[Complex]], String]
 pub fn Network::matrix_at(Self, Int32) -> Array[Array[Complex]]?
 pub fn Network::mixed_mode_at(Self, Int32) -> Result[MixedModeS, String]
+pub fn Network::noise_factor(Self, Double, Complex) -> Result[Double, String]
+pub fn Network::noise_figure_db(Self, Double, Complex) -> Result[Double, String]
+pub fn Network::noise_params_at(Self, Double) -> Result[NoiseParams, String]
 pub fn Network::param_at(Self, Int32, Int32, Int32) -> Complex?
 pub fn Network::param_interpolated_at(Self, Double, Int32, Int32) -> Result[Complex, String]
 pub fn Network::point_count(Self) -> Int32
@@ -156,6 +171,7 @@ pub fn Network::resample(Self, Array[Double]) -> Result[Self, String]
 pub fn Network::return_loss_at(Self, Int32) -> Result[Double, String]
 pub fn Network::smith_chart_csv(Self) -> Result[String, String]
 pub fn Network::stability_at(Self, Int32) -> Result[Stability, String]
+pub fn Network::stability_circles_at(Self, Int32) -> Result[StabilityCircles, String]
 pub fn Network::summary(Self) -> String
 pub fn Network::to_csv(Self) -> String
 pub fn Network::to_g(Self) -> Result[Self, String]
@@ -176,6 +192,8 @@ pub(all) struct NoiseParams {
   gamma_opt : Complex
   rn_normalized : Double
 }
+pub fn NoiseParams::noise_factor(Self, Complex) -> Result[Double, String]
+pub fn NoiseParams::noise_figure_db(Self, Complex) -> Result[Double, String]
 
 #derive(Eq, @debug.Debug)
 pub(all) enum ParamKind {
@@ -193,6 +211,18 @@ pub(all) struct Stability {
   delta_abs : Double
   mu : Double
   unconditionally_stable : Bool
+}
+
+#derive(@debug.Debug)
+pub(all) struct StabilityCircle {
+  center : Complex
+  radius : Double
+}
+
+#derive(@debug.Debug)
+pub(all) struct StabilityCircles {
+  input : StabilityCircle
+  output : StabilityCircle
 }
 
 // Type aliases

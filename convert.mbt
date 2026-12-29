@@ -11,6 +11,11 @@ pub fn Network::to_kind(
   if self.kind == kind {
     return Ok(self)
   }
+  if !self.has_uniform_reference() {
+    return Err(
+      "cannot convert parameter kind: per-port reference impedances are only supported for S-parameter data",
+    )
+  }
   let matrices : Array[Array[Array[Complex]]] = []
   for i, matrix in self.matrices {
     match convert_matrix(matrix, self.kind, kind, self.z0) {
@@ -204,6 +209,9 @@ pub fn Network::cascade(
   if self.ports != 2 || other.ports != 2 {
     return Err("cascade is only defined for 2-port networks")
   }
+  if !self.has_uniform_reference() || !other.has_uniform_reference() {
+    return Err("cascade requires uniform reference impedances")
+  }
   if self.point_count() != other.point_count() {
     return Err(
       "cannot cascade: frequency point counts differ (\{self.point_count()} vs \{other.point_count()})",
@@ -248,7 +256,15 @@ pub fn Network::cascade(
       Err(m) => return Err("cascade failed at point \{i}: \{m}")
     }
   }
-  Ok({ ports: 2, z0: left.z0, kind: S, freqs: left.freqs, matrices, noise: [], })
+  Ok({
+    ports: 2,
+    z0: left.z0,
+    kind: S,
+    freqs: left.freqs,
+    matrices,
+    noise: [],
+    reference_impedances: [left.z0, left.z0],
+  })
 }
 
 ///|
@@ -263,6 +279,9 @@ pub fn Network::renormalize(
 ) -> Result[Network, String] {
   if new_z0 <= 0.0 || !new_z0.is_finite() {
     return Err("new reference impedance must be positive, got \{new_z0}")
+  }
+  if !self.has_uniform_reference() {
+    return Err("renormalize requires a uniform reference impedance")
   }
   let s_network = match self.to_s() {
     Ok(v) => v
@@ -293,7 +312,13 @@ pub fn Network::renormalize(
     }
     matrices.push(converted)
   }
-  Ok({ ..s_network, z0: new_z0, matrices, noise: [], })
+  Ok({
+    ..s_network,
+    z0: new_z0,
+    matrices,
+    noise: [],
+    reference_impedances: Array::make(s_network.ports, new_z0),
+  })
 }
 
 // ---------------------------------------------------------------------------

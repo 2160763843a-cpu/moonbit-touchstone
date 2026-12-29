@@ -22,6 +22,9 @@ priv struct ParseOptions {
   mut z0 : Double
   // Touchstone 2.0: `[Reference]` overrides the option line's `R` value.
   mut reference_locked : Bool
+  // Per-port values from a Touchstone 2.0 `[Reference]` line, empty when
+  // the line is absent (then z0 applies to every port).
+  mut reference_impedances : Array[Double]
   // Touchstone 2.0 `[Two-Port Data Order]`: false = `21_12` (the 1.0
   // order 11 21 12 22), true = `12_21` (11 12 21 22).
   mut two_port_order_12_21 : Bool
@@ -39,6 +42,7 @@ fn default_options() -> ParseOptions {
     format: MA,
     z0: 50.0,
     reference_locked: false,
+    reference_impedances: [],
     two_port_order_12_21: false,
     expected_frequencies: -1,
     expected_noise_frequencies: -1,
@@ -331,8 +335,9 @@ fn parse_keyword_line(
         Err(message) => return Err(message)
       }
       match parse_reference(rest, line_no, ports) {
-        Ok(z0) => {
-          options.z0 = z0
+        Ok(refs) => {
+          options.reference_impedances = refs
+          options.z0 = refs[0]
           options.reference_locked = true
           Ok(Header)
         }
@@ -386,13 +391,14 @@ fn parse_count(text : String) -> Int32? {
 
 ///|
 /// Parse `[Reference]` values: either one real impedance per port, or a
-/// real/imaginary pair per port. `Network` carries a single real `z0`, so
-/// every port must declare the same positive real value.
+/// real/imaginary pair per port (with zero imaginary part). Differing
+/// per-port real values are accepted and stored in
+/// `Network.reference_impedances`.
 fn parse_reference(
   rest : String,
   line_no : Int32,
   ports : Int32,
-) -> Result[Double, String] {
+) -> Result[Array[Double], String] {
   let parts = split_whitespace(rest)
   let values : Array[Double] = []
   for part in parts {
@@ -427,13 +433,8 @@ fn parse_reference(
         "line \{line_no}: [Reference] impedance must be positive, got \{value}",
       )
     }
-    if value != reals[0] {
-      return Err(
-        "line \{line_no}: per-port [Reference] impedances differ (\{reals[0]} vs \{value}); a single shared reference impedance is supported",
-      )
-    }
   }
-  Ok(reals[0])
+  Ok(reals)
 }
 
 ///|
@@ -614,7 +615,20 @@ fn build_network(
     Ok(v) => v
     Err(message) => return Err(message)
   }
-  Ok({ ports, z0: options.z0, kind: options.kind, freqs, matrices, noise, })
+  let reference_impedances = if options.reference_impedances.length() == ports {
+    options.reference_impedances
+  } else {
+    Array::make(ports, options.z0)
+  }
+  Ok({
+    ports,
+    z0: options.z0,
+    kind: options.kind,
+    freqs,
+    matrices,
+    noise,
+    reference_impedances,
+  })
 }
 
 ///|

@@ -53,8 +53,14 @@ pub(all) struct NoiseParams {
 /// Touchstone file.
 ///
 /// - `ports`: number of ports (currently 1 or 2).
-/// - `z0`: reference impedance in ohms (the `R` value of the option line).
+/// - `z0`: nominal reference impedance in ohms (port 1 reference; equal to
+///   every entry of `reference_impedances` for the common case).
 /// - `kind`: whether `matrices` holds S, Y or Z parameters.
+/// - `reference_impedances`: per-port reference impedances in ohms. Files
+///   without a Touchstone 2.0 `[Reference]` line store `z0` repeated for
+///   each port; `[Reference]` values (including differing per-port
+///   values) are preserved here and written back by
+///   `to_touchstone_v2`.
 /// - `freqs`: frequency points in Hz, in file order.
 /// - `matrices`: one `ports x ports` row-major matrix per frequency point,
 ///   so `matrices[i][row][col]` is the parameter at `freqs[i]` for the
@@ -72,6 +78,24 @@ pub(all) struct Network {
   freqs : Array[Double]
   matrices : Array[Array[Array[Complex]]]
   noise : Array[NoiseParams]
+  reference_impedances : Array[Double]
+}
+
+///|
+/// Whether all per-port reference impedances are equal (or absent).
+/// Operations that assume a single shared reference impedance use this to
+/// reject networks parsed from files with differing `[Reference]` values.
+pub fn Network::has_uniform_reference(self : Network) -> Bool {
+  if self.reference_impedances.length() == 0 {
+    return true
+  }
+  let first = self.reference_impedances[0]
+  for value in self.reference_impedances {
+    if value != first {
+      return false
+    }
+  }
+  true
 }
 
 ///|
