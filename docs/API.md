@@ -13,12 +13,15 @@
 | `ParamKind` | `S` / `Y` / `Z` / `H` / `G`，`name()` 返回 `"S"` 等；H/G 为 2 端口混合参数 |
 | `DataFormat` | Touchstone 数据格式 `RI` / `MA` / `DB` |
 | `FreqUnit` | `Hz` / `KHz` / `MHz` / `GHz`，`name()` 与 `scale()`（每单位多少 Hz） |
-| `Network { ports, z0, kind, freqs, matrices, noise }` | 扫频数据集；`freqs` 单位 Hz，`matrices[i]` 为行主序参数矩阵（2 端口即 `[[S11, S12], [S21, S22]]`）；`noise` 为 Touchstone 2.0 噪声参数（无则为空） |
+| `Network { ports, z0, kind, freqs, matrices, noise, reference_impedances }` | 扫频数据集；`freqs` 单位 Hz，`matrices[i]` 为行主序参数矩阵（2 端口即 `[[S11, S12], [S21, S22]]`）；`noise` 为 Touchstone 2.0 噪声参数（无则为空）；`reference_impedances` 为每端口参考阻抗（无 `[Reference]` 时各端口等于 `z0`） |
+| `Network::has_uniform_reference()` | 所有端口参考阻抗是否相同；不同时依赖单一参考阻抗的转换/级联/重归一化/去嵌入/混合模式操作会返回错误 |
 | `NoiseParams { freq, nf_min_db, gamma_opt, rn_normalized }` | `[Noise Data]` 单行：噪声频率 Hz、最小噪声系数 dB、最优源反射系数、归一化等效噪声电阻 |
 | `Stability { k, delta_abs, mu, unconditionally_stable }` | 放大器稳定性指标，见下 |
 | `BandMetric { worst_value_db, worst_freq_hz, passed }` | 频带内单个指标的最差值（RL 为最小值、IL 为最大值）、最差点频率与是否达标 |
 | `BandCheck { passed, points_checked, return_loss, insertion_loss }` | 频带内检查结果；`return_loss` / `insertion_loss` 为未提供阈值时的 `None` |
 | `MixedModeS { sdd, sdc, scd, scc }` | 4 端口单端 S 矩阵的混合模式 2×2 块；端口对 (1,2)/(3,4)，块顺序 `[D1, D2, C1, C2]` |
+| `StabilityCircle { center, radius }` | 稳定性圆 `|gamma - center| = radius`；`center` 为复数，`radius` 为非负实数 |
+| `StabilityCircles { input, output }` | 输入（ΓS 平面）与输出（ΓL 平面）稳定性圆 |
 
 ## 解析（parse.mbt）
 
@@ -32,12 +35,10 @@
 
 Touchstone 2.0 关键字行（1/2 端口）：`[Version]`、`[Number of Ports]`、
 `[Number of Frequencies]`、`[Number of Noise Frequencies]`、`[Reference]`
-（每端口一个实数阻抗，或虚部为 0 的实部/虚部对，非零虚部报错；各端口须为同一正实数，覆盖选项行的
-`R` 值）、`[Matrix Format] Full`、`[Two-Port Data Order]`（`21_12` / `12_21`）、
+（每端口一个实数阻抗，或虚部为 0 的实部/虚部对，非零虚部报错；各端口可取不同的正实数，保存到 `Network.reference_impedances`，`z0` 取端口 1 的值，覆盖选项行的 `R` 值）、`[Matrix Format] Full`、`[Two-Port Data Order]`（`21_12` / `12_21`）、
 `[Network Data]`、`[Noise Data]`（解析为 `Network.noise`：频率、最小噪声系数 dB、最优源反射系数、归一化等效噪声电阻）、`[Begin Information]` /
 `[End Information]`（跳过）、`[End]`。声明的端口数与频点数会与实际数据核对，
-不一致返回带行号的错误；`[Matrix Format] Lower/Upper` 与各端口不同的参考
-阻抗暂不支持，返回明确错误。
+不一致返回带行号的错误；`[Matrix Format] Lower/Upper` 暂不支持，返回明确错误。
 
 ## 写出（write.mbt / write_v2.mbt）
 
@@ -46,11 +47,12 @@ Touchstone 2.0 关键字行（1/2 端口）：`[Version]`、`[Number of Ports]`�
   DB 格式下零模值写为 `-300` dB。
 - `Network::to_touchstone_v2(format~=RI, unit~=GHz)`：写出 Touchstone 2.0
   文本，包含 `[Version] 2.0`、选项行、`[Number of Ports]`、
-  `[Number of Frequencies]`、`[Number of Noise Frequencies]`、`[Reference]`、
+  `[Number of Frequencies]`、`[Number of Noise Frequencies]`、`[Reference]`
+  （每端口参考阻抗，保留 `Network.reference_impedances` 中的每端口值）、
   `[Matrix Format] Full`、2 端口的 `[Two-Port Data Order] 21_12`、
   `[Network Data]`、2 端口按 `11 21 12 22` 顺序的数据、可选的 `[Noise Data]`
   （频率、NFmin dB、|Γopt|、∠Γopt 度、归一化 Rn）和 `[End]`；
-  可被 `parse_s1p` / `parse_s2p` 读回，包括噪声参数。
+  可被 `parse_s1p` / `parse_s2p` 读回，包括噪声参数和每端口参考阻抗。
 
 ## 数据访问（network.mbt）
 
@@ -124,6 +126,36 @@ Touchstone 2.0 关键字行（1/2 端口）：`[Version]`、`[Number of Ports]`�
   返回 `BandCheck`（总体是否通过、检查点数、各指标的最差点与是否通过）。
   无频点在区间内、区间非法或阈值非有限返回错误；IL 检查需要 2 端口；
   非 S 参数先转 S。
+
+## 噪声与可用增益（noise.mbt）
+
+- `NoiseParams::noise_factor(gamma_s)`：线性噪声系数（噪声因子）
+  `F = Fmin + 4*(Rn/Z0)*|Γs-Γopt|^2 / ((1-|Γs|^2)*|1+Γopt|^2)`，
+  其中 `Fmin = 10^(nf_min_db/10)`、`Rn/Z0 = rn_normalized`；
+  `Γs = Γopt` 时为 `Fmin`；`|Γs| >= 1`、非有限输入或 `Γopt = -1` 返回错误。
+- `NoiseParams::noise_figure_db(gamma_s)`：噪声系数 dB（`10*log10(F)`）。
+- `Network::noise_params_at(freq_hz)`：按频率查找 `Network.noise` 中对应行
+  （相对容差 `1e-9`），无噪声数据或无匹配返回错误。
+- `Network::noise_factor(freq_hz, gamma_s)` / `Network::noise_figure_db(freq_hz, gamma_s)`：
+  使用已解析的 `[Noise Data]` 计算任意源反射系数下的噪声系数。
+- `available_gain(s_matrix, gamma_s)`：2 端口可用功率增益（线性）
+  `G_A = (1-|Γs|^2)/|1-S11*Γs|^2 * |S21|^2/(1-|Γout|^2)`，
+  `Γout = S22 + S12*S21*Γs/(1-S11*Γs)`；`|Γs| >= 1`、
+  `1-S11*Γs = 0` 或 `|Γout| >= 1` 返回错误。
+- `Network::available_gain_at(index, gamma_s)` / `Network::available_gain_db_at(index, gamma_s)`：
+  网络版可用增益（线性 / dB），需 2 端口，非 S 参数先转 S。
+
+## 稳定性圆（stability_circle.mbt）
+
+- `input_stability_circle(s_matrix)`：输入稳定性圆（ΓS 平面）
+  `C_S = (S11 - Δ*S22*)* / (|S11|^2 - |Δ|^2)`，
+  `R_S = |S12*S21| / ||S11|^2 - |Δ|^2|`，`Δ = S11*S22 - S12*S21`。
+- `output_stability_circle(s_matrix)`：输出稳定性圆（ΓL 平面）
+  `C_L = (S22 - Δ*S11*)* / (|S22|^2 - |Δ|^2)`，
+  `R_L = |S12*S21| / ||S22|^2 - |Δ|^2|`。
+- `stability_circles(s_matrix)`：一次返回 `StabilityCircles { input, output }`。
+- `Network::stability_circles_at(index)`：2 端口网络单个频点的稳定性圆；
+  非 2 端口、非 2×2 或圆分母为零时返回错误。
 
 ## 导出（export.mbt / impedance.mbt）
 

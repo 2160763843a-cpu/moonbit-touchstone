@@ -114,6 +114,9 @@ pub fn Network::mixed_mode_at(
       "mixed-mode S parameters require a 4-port network, got \{self.ports}-port",
     )
   }
+  if !self.has_uniform_reference() {
+    return Err("mixed-mode conversion requires a uniform reference impedance")
+  }
   let s = match self.to_s() {
     Ok(v) => v
     Err(message) => return Err(message)

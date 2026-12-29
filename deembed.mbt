@@ -39,6 +39,9 @@ fn Network::deembed(
   if self.ports != 2 || fixture.ports != 2 {
     return Err("de-embedding is only defined for 2-port networks")
   }
+  if !self.has_uniform_reference() || !fixture.has_uniform_reference() {
+    return Err("de-embedding requires uniform reference impedances")
+  }
   if self.point_count() != fixture.point_count() {
     return Err(
       "cannot de-embed: frequency point counts differ (\{self.point_count()} vs \{fixture.point_count()}); resample one dataset first",
@@ -101,5 +104,6 @@ fn Network::deembed(
     freqs: total.freqs,
     matrices,
     noise: [],
+    reference_impedances: [total.z0, total.z0],
   })
 }

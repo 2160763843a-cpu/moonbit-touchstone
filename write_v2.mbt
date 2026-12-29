@@ -29,8 +29,13 @@ pub fn Network::to_touchstone_v2(
   builder.write_string("[Number of Frequencies] \{self.point_count()}\n")
   builder.write_string("[Number of Noise Frequencies] \{self.noise.length()}\n")
   builder.write_string("[Reference]")
-  for _ in 0..<self.ports {
-    builder.write_string(" \{format_number(self.z0)}")
+  let reference_impedances = if self.reference_impedances.length() == self.ports {
+    self.reference_impedances
+  } else {
+    Array::make(self.ports, self.z0)
+  }
+  for value in reference_impedances {
+    builder.write_string(" \{format_number(value)}")
   }
   builder.write_string("\n")
   builder.write_string("[Matrix Format] Full\n")

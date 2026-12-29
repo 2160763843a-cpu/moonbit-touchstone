@@ -333,10 +333,10 @@ test "Touchstone 2.0 declaration mismatches are errors" {
     Err(message) =>
       assert_true(message.contains("Number of Frequencies"), msg=message)
   }
-  let differing_reference = @moonbit-touchstone.parse_s2p(
-    "[Version] 2.0\n[Reference] 50 75\n# GHz S RI R 50\n1.0 0 0 1 0 1 0 0 0\n",
+  let invalid_reference = @moonbit-touchstone.parse_s2p(
+    "[Version] 2.0\n[Reference] 0 75\n# GHz S RI R 50\n1.0 0 0 1 0 1 0 0 0\n",
   )
-  match differing_reference {
+  match invalid_reference {
     Ok(_) => fail("expected parse error")
     Err(message) => assert_true(message.contains("Reference"), msg=message)
   }
@@ -1571,6 +1571,7 @@ test "mixed-mode S: asymmetric coupling splits into Sdd/Sdc/Scd/Scc" {
     freqs: [1.0e9],
     matrices: [s],
     noise: [],
+    reference_impedances: [50.0, 50.0, 50.0, 50.0],
   }
   match network.mixed_mode_at(0) {
     Ok(via_network) => assert_block_close(via_network.sdd, expected, 1.0e-12)
@@ -1677,4 +1678,249 @@ test "Touchstone 2.0 writer round-trips keywords, data and noise" {
     c(1.0 / 3.0, 0.0),
     1.0e-12,
   )
+}
+
+///|
+test "noise figure uses Fmin, Gamma_opt and normalized Rn analytically" {
+  let noise : @moonbit-touchstone.NoiseParams = {
+    freq: 1.0e9,
+    nf_min_db: 0.0,
+    gamma_opt: c(0.5, 0.0),
+    rn_normalized: 0.25,
+  }
+  // At Gamma_s = Gamma_opt the extra term vanishes: F = Fmin = 1 (0 dB).
+  match noise.noise_factor(c(0.5, 0.0)) {
+    Ok(factor) => assert_close(factor, 1.0, 1.0e-12)
+    Err(message) => fail(message)
+  }
+  match noise.noise_figure_db(c(0.5, 0.0)) {
+    Ok(nf) => assert_close(nf, 0.0, 1.0e-12)
+    Err(message) => fail(message)
+  }
+  // Gamma_s = 0: F = 1 + 4*0.25*0.5^2 / (1 * 1.5^2) = 10/9.
+  match noise.noise_factor(c(0.0, 0.0)) {
+    Ok(factor) => assert_close(factor, 10.0 / 9.0, 1.0e-12)
+    Err(message) => fail(message)
+  }
+  match noise.noise_figure_db(c(0.0, 0.0)) {
+    Ok(nf) => assert_close(nf, 0.457574905606751, 1.0e-12)
+    Err(message) => fail(message)
+  }
+  // Gamma_s = -0.5: F = 1 + 4*0.25*1^2 / (0.75 * 2.25) = 43/27.
+  match noise.noise_factor(c(-0.5, 0.0)) {
+    Ok(factor) => assert_close(factor, 43.0 / 27.0, 1.0e-12)
+    Err(message) => fail(message)
+  }
+  // Passive source requires |Gamma_s| < 1; Gamma_opt = -1 is singular.
+  assert_true(noise.noise_factor(c(1.0, 0.0)) is Err(_))
+  assert_true(noise.noise_factor(c(1.1, 0.0)) is Err(_))
+  let singular : @moonbit-touchstone.NoiseParams = {
+    freq: 1.0e9,
+    nf_min_db: 1.0,
+    gamma_opt: c(-1.0, 0.0),
+    rn_normalized: 0.1,
+  }
+  assert_true(singular.noise_factor(c(0.0, 0.0)) is Err(_))
+}
+
+///|
+test "network noise figure reads stored noise data and missing rows error" {
+  let text =
+    #|[Version] 2.0
+    #|[Reference] 75 75
+    #|# GHz S RI R 50
+    #|[Number of Ports] 2
+    #|[Number of Noise Frequencies] 1
+    #|[Network Data]
+    #|1.0  0.1 0  0.9 0  0.8 0  0.2 0
+    #|[Noise Data]
+    #|1.0  2.0 0.5 0.1 50
+    #|[End]
+  let network = unwrap_network(@moonbit-touchstone.parse_s2p(text))
+  let params = match network.noise_params_at(1.0e9) {
+    Ok(v) => v
+    Err(message) => fail(message)
+  }
+  match network.noise_figure_db(1.0e9, params.gamma_opt) {
+    Ok(nf) => assert_close(nf, 2.0, 1.0e-9)
+    Err(message) => fail(message)
+  }
+  match network.noise_factor(1.0e9, params.gamma_opt) {
+    Ok(factor) => assert_close(factor, 1.5848931924611136, 1.0e-9)
+    Err(message) => fail(message)
+  }
+  assert_true(network.noise_params_at(5.0e9) is Err(_))
+  assert_true(network.noise_factor(5.0e9, c(0.0, 0.0)) is Err(_))
+  let plain = unwrap_network(
+    @moonbit-touchstone.parse_s2p(series_resistor_text()),
+  )
+  assert_true(plain.noise_params_at(1.0e9) is Err(_))
+  assert_true(plain.noise_figure_db(1.0e9, c(0.0, 0.0)) is Err(_))
+}
+
+///|
+test "available gain matches hand calculations for matched and unilateral cases" {
+  // 50 ohm series resistor: at Gamma_s = 0, G_A = (2/3)^2/(1-(1/3)^2) = 0.5.
+  let resistor_s = [
+    [c(1.0 / 3.0, 0.0), c(2.0 / 3.0, 0.0)],
+    [c(2.0 / 3.0, 0.0), c(1.0 / 3.0, 0.0)],
+  ]
+  match @moonbit-touchstone.available_gain(resistor_s, c(0.0, 0.0)) {
+    Ok(gain) => assert_close(gain, 0.5, 1.0e-12)
+    Err(message) => fail(message)
+  }
+  let resistor = unwrap_network(
+    @moonbit-touchstone.parse_s2p(series_resistor_text()),
+  )
+  match resistor.available_gain_at(0, c(0.0, 0.0)) {
+    Ok(gain) => assert_close(gain, 0.5, 1.0e-12)
+    Err(message) => fail(message)
+  }
+  match resistor.available_gain_db_at(0, c(0.0, 0.0)) {
+    Ok(db) => assert_close(db, -3.010299956639812, 1.0e-12)
+    Err(message) => fail(message)
+  }
+  // Unilateral S = [[0.5, 0], [2, 0.5]]:
+  // at Gamma_s = 0, G_A = 4/(1*(1-0.25)) = 16/3;
+  // at Gamma_s = 0.5, G_A = (1-0.25)*4 / (0.75^2 * 0.75) = 64/9.
+  let unilateral = unwrap_network(
+    @moonbit-touchstone.parse_s2p(
+      "# GHz S RI R 50\n1.0  0.5 0  2 0  0 0  0.5 0\n",
+    ),
+  )
+  match unilateral.available_gain_at(0, c(0.0, 0.0)) {
+    Ok(gain) => assert_close(gain, 16.0 / 3.0, 1.0e-12)
+    Err(message) => fail(message)
+  }
+  match unilateral.available_gain_at(0, c(0.5, 0.0)) {
+    Ok(gain) => assert_close(gain, 64.0 / 9.0, 1.0e-12)
+    Err(message) => fail(message)
+  }
+  assert_true(
+    @moonbit-touchstone.available_gain(resistor_s, c(1.0, 0.0)) is Err(_),
+  )
+  // S22 = 2 gives |Gamma_out| >= 1: no conjugate-matched load exists.
+  let unstable_s = [[c(0.0, 0.0), c(0.0, 0.0)], [c(0.0, 0.0), c(2.0, 0.0)]]
+  assert_true(
+    @moonbit-touchstone.available_gain(unstable_s, c(0.0, 0.0)) is Err(_),
+  )
+  let load = unwrap_network(
+    @moonbit-touchstone.parse_s1p(
+      "# GHz S RI R 50\n1.0  0.3333333333333333 0\n",
+    ),
+  )
+  assert_true(load.available_gain_at(0, c(0.0, 0.0)) is Err(_))
+  assert_true(resistor.available_gain_at(99, c(0.0, 0.0)) is Err(_))
+}
+
+///|
+test "stability circles match hand-calculated centers and radii" {
+  let z = c(0.0, 0.0)
+  // S = [[0.5, 0.2], [0.5, 0]], Delta = -0.1.
+  // Input:  denom = 0.25 - 0.01 = 0.24, C = 0.5/0.24 = 25/12,
+  //         R = |0.1|/0.24 = 5/12.
+  // Output: denom = 0 - 0.01 = -0.01, C = 0.05/(-0.01) = -5, R = 0.1/0.01 = 10.
+  let s = [[c(0.5, 0.0), c(0.2, 0.0)], [c(0.5, 0.0), z]]
+  match @moonbit-touchstone.stability_circles(s) {
+    Ok(circles) => {
+      assert_complex_close(circles.input.center, c(25.0 / 12.0, 0.0), 1.0e-12)
+      assert_close(circles.input.radius, 5.0 / 12.0, 1.0e-12)
+      assert_complex_close(circles.output.center, c(-5.0, 0.0), 1.0e-12)
+      assert_close(circles.output.radius, 10.0, 1.0e-12)
+    }
+    Err(message) => fail(message)
+  }
+  // Unilateral S = [[0.5, 0], [2, 0.5]]: Delta = 0.25,
+  // each circle has radius 0 and center 1/0.5 = 2.
+  let unilateral = [[c(0.5, 0.0), z], [c(2.0, 0.0), c(0.5, 0.0)]]
+  match @moonbit-touchstone.stability_circles(unilateral) {
+    Ok(circles) => {
+      assert_complex_close(circles.input.center, c(2.0, 0.0), 1.0e-12)
+      assert_close(circles.input.radius, 0.0, 1.0e-12)
+      assert_complex_close(circles.output.center, c(2.0, 0.0), 1.0e-12)
+      assert_close(circles.output.radius, 0.0, 1.0e-12)
+    }
+    Err(message) => fail(message)
+  }
+  // L network S = [[0.2, 0.4], [0.4, -0.2]] has |S11| = |Delta|:
+  // input circle denominator is zero and must return an error.
+  let l_network = unwrap_network(
+    @moonbit-touchstone.parse_s2p(l_network_text()),
+  )
+  assert_true(
+    @moonbit-touchstone.input_stability_circle(l_network.matrix_at(0).unwrap())
+    is Err(_),
+  )
+  assert_true(l_network.stability_circles_at(0) is Err(_))
+  assert_true(
+    @moonbit-touchstone.stability_circles([[c(0.5, 0.0), c(0.2, 0.0)]])
+    is Err(_),
+  )
+  // Working network path and index errors.
+  let network = unwrap_network(
+    @moonbit-touchstone.parse_s2p(
+      "# GHz S RI R 50\n1.0  0.5 0  0.5 0  0.2 0  0 0\n",
+    ),
+  )
+  match network.stability_circles_at(0) {
+    Ok(circles) => {
+      assert_complex_close(circles.input.center, c(25.0 / 12.0, 0.0), 1.0e-12)
+      assert_close(circles.input.radius, 5.0 / 12.0, 1.0e-12)
+    }
+    Err(message) => fail(message)
+  }
+  assert_true(network.stability_circles_at(5) is Err(_))
+  let load = unwrap_network(
+    @moonbit-touchstone.parse_s1p(
+      "# GHz S RI R 50\n1.0  0.3333333333333333 0\n",
+    ),
+  )
+  assert_true(load.stability_circles_at(0) is Err(_))
+}
+
+///|
+test "Touchstone 2.0 per-port [Reference] parses and is preserved by v2" {
+  let text =
+    #|[Version] 2.0
+    #|# GHz S RI R 50
+    #|[Number of Ports] 2
+    #|[Number of Frequencies] 1
+    #|[Reference] 50 75
+    #|[Network Data]
+    #|1.0  0.1 0  0.9 0  0.8 0  0.2 0
+    #|[End]
+  let network = unwrap_network(@moonbit-touchstone.parse_s2p(text))
+  assert_eq(network.z0, 50.0)
+  assert_eq(network.reference_impedances.length(), 2)
+  assert_eq(network.reference_impedances[0], 50.0)
+  assert_eq(network.reference_impedances[1], 75.0)
+  assert_true(!network.has_uniform_reference())
+  // Data is still parsed in the normal 11 21 12 22 order.
+  assert_complex_close(network.param_at(0, 1, 0).unwrap(), c(0.9, 0.0), 1.0e-12)
+  let v2 = network.to_touchstone_v2()
+  assert_true(v2.contains("[Reference] 50 75\n"))
+  let back = unwrap_network(@moonbit-touchstone.parse_s2p(v2))
+  assert_eq(back.reference_impedances[0], 50.0)
+  assert_eq(back.reference_impedances[1], 75.0)
+  // Real/imaginary pairs with zero imaginary parts also preserve per-port values.
+  let paired = unwrap_network(
+    @moonbit-touchstone.parse_s2p(
+      "[Version] 2.0\n# GHz S RI R 50\n[Number of Ports] 2\n[Reference] 50 0 75 0\n[Network Data]\n1.0 0.1 0 0.9 0 0.8 0 0.2 0\n[End]\n",
+    ),
+  )
+  assert_eq(paired.reference_impedances[0], 50.0)
+  assert_eq(paired.reference_impedances[1], 75.0)
+  // Uniform files default to z0 repeated for every port.
+  let resistor = unwrap_network(
+    @moonbit-touchstone.parse_s2p(series_resistor_text()),
+  )
+  assert_eq(resistor.reference_impedances[0], 50.0)
+  assert_eq(resistor.reference_impedances[1], 50.0)
+  assert_true(resistor.has_uniform_reference())
+  assert_true(resistor.to_touchstone_v2().contains("[Reference] 50 50\n"))
+  // Operations that assume one common reference reject differing values.
+  assert_true(network.to_y() is Err(_))
+  assert_true(network.renormalize(75.0) is Err(_))
+  assert_true(network.cascade(resistor) is Err(_))
+  assert_true(network.to_touchstone_v2().contains("[Reference] 50 75\n"))
 }
