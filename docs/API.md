@@ -10,11 +10,14 @@
 | 类型 | 说明 |
 | --- | --- |
 | `Complex { re, im }` | 复数，运算符 `+ - * /` 与一元 `-` 重载；`Complex::new/real/zero/one/from_polar/from_polar_deg`，方法 `abs/abs_sq/arg/arg_deg/conj/reciprocal/scale/div_real/is_close`；常量 `imag_unit`（虚数单位 i） |
-| `ParamKind` | `S` / `Y` / `Z`，`name()` 返回 `"S"` 等 |
+| `ParamKind` | `S` / `Y` / `Z` / `H` / `G`，`name()` 返回 `"S"` 等；H/G 为 2 端口混合参数 |
 | `DataFormat` | Touchstone 数据格式 `RI` / `MA` / `DB` |
 | `FreqUnit` | `Hz` / `KHz` / `MHz` / `GHz`，`name()` 与 `scale()`（每单位多少 Hz） |
-| `Network { ports, z0, kind, freqs, matrices }` | 扫频数据集；`freqs` 单位 Hz，`matrices[i]` 为行主序参数矩阵（2 端口即 `[[S11, S12], [S21, S22]]`） |
+| `Network { ports, z0, kind, freqs, matrices, noise }` | 扫频数据集；`freqs` 单位 Hz，`matrices[i]` 为行主序参数矩阵（2 端口即 `[[S11, S12], [S21, S22]]`）；`noise` 为 Touchstone 2.0 噪声参数（无则为空） |
+| `NoiseParams { freq, nf_min_db, gamma_opt, rn_normalized }` | `[Noise Data]` 单行：噪声频率 Hz、最小噪声系数 dB、最优源反射系数、归一化等效噪声电阻 |
 | `Stability { k, delta_abs, mu, unconditionally_stable }` | 放大器稳定性指标，见下 |
+| `BandMetric { worst_value_db, worst_freq_hz, passed }` | 频带内单个指标的最差值（RL 为最小值、IL 为最大值）、最差点频率与是否达标 |
+| `BandCheck { passed, points_checked, return_loss, insertion_loss }` | 频带内检查结果；`return_loss` / `insertion_loss` 为未提供阈值时的 `None` |
 
 ## 解析（parse.mbt）
 
@@ -23,7 +26,7 @@
 - `parse_touchstone_auto(text)`：优先按 Touchstone 2.0 的
   `[Number of Ports]` 推断端口数，否则按首行数据个数推断。
 
-支持选项行 `# 单位 参数 格式 R 阻抗`（缺省 GHz/S/MA/50Ω，大小写不敏感）、
+支持选项行 `# 单位 参数 格式 R 阻抗`（缺省 GHz/S/MA/50Ω，大小写不敏感；参数支持 S/Y/Z/H/G，H/G 仅限 2 端口）、
 `!` 注释、跨行续行、Fortran `D` 指数；2 端口按规范 `11 21 12 22` 顺序读入。
 
 Touchstone 2.0 关键字行（1/2 端口）：`[Version]`、`[Number of Ports]`、
@@ -52,10 +55,14 @@ Touchstone 2.0 关键字行（1/2 端口）：`[Version]`、`[Number of Ports]`�
 
 ## 参数转换（convert.mbt）
 
-- `Network::to_s / to_y / to_z / to_kind(kind)`：S/Y/Z 互转，
+- `Network::to_s / to_y / to_z / to_h / to_g / to_kind(kind)`：S/Y/Z/H/G 互转，
   矩阵奇异时返回错误（如理想直通的 Z 矩阵不存在）。
-- `convert_matrix(matrix, from, to, z0)`：单矩阵转换。
+- `convert_matrix(matrix, from, to, z0)`：单矩阵转换，支持 S/Y/Z/H/G 任意组合；
+  H/G 仅支持 2 端口，H↔Z/Y 路径经 S 转换。
 - `s_to_abcd(s, z0)` / `abcd_to_s(abcd, z0)`：2 端口 S ↔ ABCD。
+- `s_to_h(s, z0)` / `h_to_s(h, z0)`：2 端口 S ↔ H；`s_to_g(s, z0)` /
+  `g_to_s(g, z0)`：2 端口 S ↔ G。H11 单位为 Ω、H22 为 S，G11 为 S、G22 为 Ω，
+  H12/H21/G12/G21 无量纲；分母为零返回错误。
 - `Network::cascade(other)`：两 2 端口级联（信号先过 `self`）；
   频点须一致，参考阻抗不同时自动重归一化。
 - `Network::renormalize(new_z0)`：换参考阻抗，物理网络不变，结果为 S 参数。
@@ -70,7 +77,14 @@ Touchstone 2.0 关键字行（1/2 端口）：`[Version]`、`[Number of Ports]`�
 - 经 ABCD 逆矩阵实现；频点须一致（先用 `resample` 对齐），
   夹具阻抗不同时自动重归一化。
 
-## 指标（metrics.mbt / stability.mbt / impedance.mbt）
+## 端口约简（reduce.mbt）
+
+- `Network::reduce_to_one_port(port~=0)`：将 2 端口网络约简为 1 端口；
+  `port` 为保留端口（0 基，默认保留端口 1），另一端口端接参考阻抗 `z0`。
+  结果为同 `z0`、同频率点的 1 端口 S 参数（`S11 = 原 Sii`），支持任意输入
+  参数类型（先转 S），并丢弃 2 端口噪声参数。
+
+## 指标（metrics.mbt / stability.mbt / impedance.mbt / band.mbt）
 
 - `return_loss_db(gamma)`、`insertion_loss_db(s21)`、`vswr(gamma)`；
   网络版：`Network::return_loss_at / insertion_loss_at / vswr_at(index)`。
@@ -84,6 +98,11 @@ Touchstone 2.0 关键字行（1/2 端口）：`[Version]`、`[Number of Ports]`�
   开路（`gamma = 1`）等奇异情形返回错误。
 - `Network::input_impedance_at(index, port~=0)`：由对角 Sii 计算
   输入阻抗（另一端口接参考阻抗终端）。
+- `Network::check_band(start_hz, stop_hz, min_return_loss_db?, max_insertion_loss_db?)`：
+  对闭区间频率内已有频点检查 RL ≥ 阈值、IL ≤ 阈值，至少给一个阈值；
+  返回 `BandCheck`（总体是否通过、检查点数、各指标的最差点与是否通过）。
+  无频点在区间内、区间非法或阈值非有限返回错误；IL 检查需要 2 端口；
+  非 S 参数先转 S。
 
 ## 导出（export.mbt / impedance.mbt）
 

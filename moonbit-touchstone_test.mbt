@@ -1062,3 +1062,425 @@ test "degenerate networks error instead of panicking" {
   assert_true(isolated.resample([1.0e9, 1.0e9]) is Err(_))
   assert_true(isolated.resample([1.2e9, 1.5e9]) is Ok(_))
 }
+
+///|
+test "H and G mixed parameters match analytic values" {
+  // 50 ohm series resistor: H = [[50, 1], [-1, 0]],
+  // G = H^-1 = [[0, -1], [1, 50]] in physical units.
+  let resistor = unwrap_network(
+    @moonbit-touchstone.parse_s2p(series_resistor_text()),
+  )
+  let s = resistor.matrix_at(0).unwrap()
+  let h = match @moonbit-touchstone.s_to_h(s, 50.0) {
+    Ok(v) => v
+    Err(message) => fail(message)
+  }
+  assert_complex_close(h[0][0], c(50.0, 0.0), 1.0e-9)
+  assert_complex_close(h[0][1], c(1.0, 0.0), 1.0e-9)
+  assert_complex_close(h[1][0], c(-1.0, 0.0), 1.0e-9)
+  assert_complex_close(h[1][1], c(0.0, 0.0), 1.0e-9)
+  let g = match @moonbit-touchstone.s_to_g(s, 50.0) {
+    Ok(v) => v
+    Err(message) => fail(message)
+  }
+  assert_complex_close(g[0][0], c(0.0, 0.0), 1.0e-9)
+  assert_complex_close(g[0][1], c(-1.0, 0.0), 1.0e-9)
+  assert_complex_close(g[1][0], c(1.0, 0.0), 1.0e-9)
+  assert_complex_close(g[1][1], c(50.0, 0.0), 1.0e-9)
+  // L network: H = [[50, 1], [-1, 0.02]],
+  // G = [[0.01, -0.5], [0.5, 25]].
+  let l_network = unwrap_network(
+    @moonbit-touchstone.parse_s2p(l_network_text()),
+  )
+  match l_network.to_h() {
+    Ok(h_network) => {
+      assert_eq(h_network.kind, @moonbit-touchstone.ParamKind::H)
+      assert_complex_close(
+        h_network.param_at(0, 0, 0).unwrap(),
+        c(50.0, 0.0),
+        1.0e-9,
+      )
+      assert_complex_close(
+        h_network.param_at(0, 0, 1).unwrap(),
+        c(1.0, 0.0),
+        1.0e-9,
+      )
+      assert_complex_close(
+        h_network.param_at(0, 1, 0).unwrap(),
+        c(-1.0, 0.0),
+        1.0e-9,
+      )
+      assert_complex_close(
+        h_network.param_at(0, 1, 1).unwrap(),
+        c(0.02, 0.0),
+        1.0e-9,
+      )
+    }
+    Err(message) => fail(message)
+  }
+  match l_network.to_g() {
+    Ok(g_network) => {
+      assert_eq(g_network.kind, @moonbit-touchstone.ParamKind::G)
+      assert_complex_close(
+        g_network.param_at(0, 0, 0).unwrap(),
+        c(0.01, 0.0),
+        1.0e-9,
+      )
+      assert_complex_close(
+        g_network.param_at(0, 0, 1).unwrap(),
+        c(-0.5, 0.0),
+        1.0e-9,
+      )
+      assert_complex_close(
+        g_network.param_at(0, 1, 0).unwrap(),
+        c(0.5, 0.0),
+        1.0e-9,
+      )
+      assert_complex_close(
+        g_network.param_at(0, 1, 1).unwrap(),
+        c(25.0, 0.0),
+        1.0e-9,
+      )
+    }
+    Err(message) => fail(message)
+  }
+  // H <-> G is a plain matrix inverse in physical units.
+  match
+    @moonbit-touchstone.convert_matrix(
+      h,
+      @moonbit-touchstone.ParamKind::H,
+      @moonbit-touchstone.ParamKind::G,
+      50.0,
+    ) {
+    Ok(via_h) =>
+      for row in 0..<2 {
+        for col in 0..<2 {
+          assert_complex_close(via_h[row][col], g[row][col], 1.0e-9)
+        }
+      }
+    Err(message) => fail(message)
+  }
+}
+
+///|
+test "H and G conversions round trip complex S and reject singular cases" {
+  let s = [[c(0.1, 0.2), c(0.3, -0.4)], [c(0.5, 0.1), c(-0.2, 0.05)]]
+  let h = match @moonbit-touchstone.s_to_h(s, 50.0) {
+    Ok(v) => v
+    Err(message) => fail(message)
+  }
+  match @moonbit-touchstone.h_to_s(h, 50.0) {
+    Ok(back) =>
+      for row in 0..<2 {
+        for col in 0..<2 {
+          assert_complex_close(back[row][col], s[row][col], 1.0e-9)
+        }
+      }
+    Err(message) => fail(message)
+  }
+  let g = match @moonbit-touchstone.s_to_g(s, 50.0) {
+    Ok(v) => v
+    Err(message) => fail(message)
+  }
+  match @moonbit-touchstone.g_to_s(g, 50.0) {
+    Ok(back) =>
+      for row in 0..<2 {
+        for col in 0..<2 {
+          assert_complex_close(back[row][col], s[row][col], 1.0e-9)
+        }
+      }
+    Err(message) => fail(message)
+  }
+  // Round trip through H -> G -> S as well.
+  match
+    @moonbit-touchstone.convert_matrix(
+      g,
+      @moonbit-touchstone.ParamKind::G,
+      @moonbit-touchstone.ParamKind::H,
+      50.0,
+    ) {
+    Ok(h2) =>
+      match @moonbit-touchstone.h_to_s(h2, 50.0) {
+        Ok(back) =>
+          for row in 0..<2 {
+            for col in 0..<2 {
+              assert_complex_close(back[row][col], s[row][col], 1.0e-9)
+            }
+          }
+        Err(message) => fail(message)
+      }
+    Err(message) => fail(message)
+  }
+  // Ideal open (S = I) has no finite H parameters: denominator is zero.
+  let open = [[c(1.0, 0.0), c(0.0, 0.0)], [c(0.0, 0.0), c(1.0, 0.0)]]
+  assert_true(@moonbit-touchstone.s_to_h(open, 50.0) is Err(_))
+  assert_true(@moonbit-touchstone.s_to_g(open, 50.0) is Err(_))
+  // Non-2x2 inputs are rejected instead of panicking.
+  let bad = [[c(1.0, 0.0)], [c(0.0, 0.0)]]
+  assert_true(@moonbit-touchstone.s_to_h(bad, 50.0) is Err(_))
+  assert_true(@moonbit-touchstone.g_to_s(bad, 50.0) is Err(_))
+}
+
+///|
+test "Touchstone H option line parses, converts and writes back" {
+  // Series 50 ohm resistor in H parameters, file order 11 21 12 22:
+  // H11 = 50, H21 = -1, H12 = 1, H22 = 0.
+  let text =
+    #|# GHz H RI R 50
+    #|1.0  50 0  -1 0  1 0  0 0
+  let network = unwrap_network(@moonbit-touchstone.parse_s2p(text))
+  assert_eq(network.kind, @moonbit-touchstone.ParamKind::H)
+  assert_complex_close(
+    network.param_at(0, 0, 0).unwrap(),
+    c(50.0, 0.0),
+    1.0e-12,
+  )
+  assert_complex_close(
+    network.param_at(0, 1, 0).unwrap(),
+    c(-1.0, 0.0),
+    1.0e-12,
+  )
+  let s_network = unwrap_network(network.to_s())
+  assert_complex_close(
+    s_network.param_at(0, 0, 0).unwrap(),
+    c(1.0 / 3.0, 0.0),
+    1.0e-9,
+  )
+  assert_complex_close(
+    s_network.param_at(0, 1, 0).unwrap(),
+    c(2.0 / 3.0, 0.0),
+    1.0e-9,
+  )
+  assert_true(network.to_touchstone().contains(" H RI "))
+  // H/G are 2-port-only parameters.
+  let bad_1port = @moonbit-touchstone.parse_s1p("# GHz H RI R 50\n1.0 50 0\n")
+  assert_true(bad_1port is Err(_))
+  let g_network = unwrap_network(network.to_g())
+  let reparsed = unwrap_network(
+    @moonbit-touchstone.parse_s2p(g_network.to_touchstone()),
+  )
+  assert_eq(reparsed.kind, @moonbit-touchstone.ParamKind::G)
+  match reparsed.to_s() {
+    Ok(back) =>
+      assert_complex_close(
+        back.param_at(0, 1, 0).unwrap(),
+        c(2.0 / 3.0, 0.0),
+        1.0e-9,
+      )
+    Err(message) => fail(message)
+  }
+}
+
+///|
+test "port reduction keeps the selected port with the other matched" {
+  // L network S = [[0.2, 0.4], [0.4, -0.2]].
+  let network = unwrap_network(@moonbit-touchstone.parse_s2p(l_network_text()))
+  match network.reduce_to_one_port() {
+    Ok(reduced) => {
+      assert_eq(reduced.ports, 1)
+      assert_eq(reduced.kind, @moonbit-touchstone.ParamKind::S)
+      assert_eq(reduced.z0, 50.0)
+      assert_eq(reduced.point_count(), 1)
+      assert_complex_close(
+        reduced.param_at(0, 0, 0).unwrap(),
+        c(0.2, 0.0),
+        1.0e-12,
+      )
+    }
+    Err(message) => fail(message)
+  }
+  match network.reduce_to_one_port(port=1) {
+    Ok(reduced) =>
+      assert_complex_close(
+        reduced.param_at(0, 0, 0).unwrap(),
+        c(-0.2, 0.0),
+        1.0e-12,
+      )
+    Err(message) => fail(message)
+  }
+  // Reducing from Z parameters: Z = [[100, 50], [50, 50]] at z0 = 50.
+  // With port 2 terminated in 50 ohm, Zin = 100 - 50*50/(50+50) = 75 ohm,
+  // so the reduced S11 = (75 - 50)/(75 + 50) = 0.2.
+  let z_network = unwrap_network(network.to_z())
+  match z_network.reduce_to_one_port() {
+    Ok(reduced) =>
+      assert_complex_close(
+        reduced.param_at(0, 0, 0).unwrap(),
+        c(0.2, 0.0),
+        1.0e-12,
+      )
+    Err(message) => fail(message)
+  }
+  // Same check through H parameters.
+  let h_network = unwrap_network(network.to_h())
+  match h_network.reduce_to_one_port(port=1) {
+    Ok(reduced) =>
+      assert_complex_close(
+        reduced.param_at(0, 0, 0).unwrap(),
+        c(-0.2, 0.0),
+        1.0e-12,
+      )
+    Err(message) => fail(message)
+  }
+  // Only 2-port networks can be reduced, and port must be 0 or 1.
+  let load = unwrap_network(
+    @moonbit-touchstone.parse_s1p(
+      "# GHz S RI R 50\n1.0  0.3333333333333333 0\n",
+    ),
+  )
+  assert_true(load.reduce_to_one_port() is Err(_))
+  assert_true(network.reduce_to_one_port(port=2) is Err(_))
+  assert_true(network.reduce_to_one_port(port=-1) is Err(_))
+}
+
+///|
+test "in-band RL/IL check reports pass and worst points" {
+  // |S11| = 0.1, 0.2, 0.5 -> RL = 20, 13.9794, 6.0206 dB.
+  // |S21| = 0.9, 0.5, 0.25 -> IL = 0.9151, 6.0206, 12.0412 dB.
+  let text =
+    #|# GHz S RI R 50
+    #|1.0  0.1 0  0.9 0  0.9 0  0.1 0
+    #|2.0  0.2 0  0.5 0  0.5 0  0.2 0
+    #|3.0  0.5 0  0.25 0  0.25 0  0.5 0
+  let network = unwrap_network(@moonbit-touchstone.parse_s2p(text))
+  match
+    network.check_band(
+      1.0e9,
+      2.0e9,
+      min_return_loss_db=10.0,
+      max_insertion_loss_db=8.0,
+    ) {
+    Ok(check) => {
+      assert_true(check.passed)
+      assert_eq(check.points_checked, 2)
+      match check.return_loss {
+        Some(metric) => {
+          assert_true(metric.passed)
+          assert_close(metric.worst_value_db, 13.979400086720377, 1.0e-12)
+          assert_eq(metric.worst_freq_hz, 2.0e9)
+        }
+        None => fail("missing return loss result")
+      }
+      match check.insertion_loss {
+        Some(metric) => {
+          assert_true(metric.passed)
+          assert_close(metric.worst_value_db, 6.020599913279624, 1.0e-12)
+          assert_eq(metric.worst_freq_hz, 2.0e9)
+        }
+        None => fail("missing insertion loss result")
+      }
+    }
+    Err(message) => fail(message)
+  }
+  // Tight RL threshold fails, IL still passes, worst point unchanged.
+  match
+    network.check_band(
+      1.0e9,
+      2.0e9,
+      min_return_loss_db=15.0,
+      max_insertion_loss_db=8.0,
+    ) {
+    Ok(check) => {
+      assert_true(!check.passed)
+      match check.return_loss {
+        Some(metric) => assert_true(!metric.passed)
+        None => fail("missing return loss result")
+      }
+      match check.insertion_loss {
+        Some(metric) => assert_true(metric.passed)
+        None => fail("missing insertion loss result")
+      }
+    }
+    Err(message) => fail(message)
+  }
+  // Tight IL threshold fails; band includes 2 and 3 GHz, worst IL and RL
+  // are now both at 3 GHz.
+  match
+    network.check_band(
+      2.0e9,
+      3.0e9,
+      min_return_loss_db=5.0,
+      max_insertion_loss_db=10.0,
+    ) {
+    Ok(check) => {
+      assert_true(!check.passed)
+      match check.return_loss {
+        Some(metric) => {
+          assert_true(metric.passed)
+          assert_close(metric.worst_value_db, 6.020599913279624, 1.0e-12)
+          assert_eq(metric.worst_freq_hz, 3.0e9)
+        }
+        None => fail("missing return loss result")
+      }
+      match check.insertion_loss {
+        Some(metric) => {
+          assert_true(!metric.passed)
+          assert_close(metric.worst_value_db, 12.041199826559248, 1.0e-12)
+          assert_eq(metric.worst_freq_hz, 3.0e9)
+        }
+        None => fail("missing insertion loss result")
+      }
+    }
+    Err(message) => fail(message)
+  }
+  // Works through H parameters as well (converted to S internally).
+  let h_network = unwrap_network(network.to_h())
+  match
+    h_network.check_band(
+      1.0e9,
+      2.0e9,
+      min_return_loss_db=10.0,
+      max_insertion_loss_db=8.0,
+    ) {
+    Ok(check) => assert_true(check.passed)
+    Err(message) => fail(message)
+  }
+}
+
+///|
+test "in-band check handles 1-port RL only and rejects bad inputs" {
+  // 1-port load with |S11| = 0.1, 0.2, 0.5 at 1, 2, 3 GHz.
+  let load = unwrap_network(
+    @moonbit-touchstone.parse_s1p(
+      "# GHz S RI R 50\n1.0 0.1 0\n2.0 0.2 0\n3.0 0.5 0\n",
+    ),
+  )
+  match load.check_band(1.0e9, 2.0e9, min_return_loss_db=15.0) {
+    Ok(check) => {
+      assert_true(!check.passed)
+      assert_eq(check.points_checked, 2)
+      assert_true(check.insertion_loss is None)
+      match check.return_loss {
+        Some(metric) => {
+          assert_true(!metric.passed)
+          assert_close(metric.worst_value_db, 13.979400086720377, 1.0e-12)
+          assert_eq(metric.worst_freq_hz, 2.0e9)
+        }
+        None => fail("missing return loss result")
+      }
+    }
+    Err(message) => fail(message)
+  }
+  // Bad band, empty band, missing thresholds, non-finite threshold and
+  // insertion loss on a 1-port are all explicit errors.
+  assert_true(load.check_band(2.0e9, 1.0e9, min_return_loss_db=10.0) is Err(_))
+  assert_true(load.check_band(4.0e9, 5.0e9, min_return_loss_db=10.0) is Err(_))
+  assert_true(load.check_band(1.0e9, 2.0e9) is Err(_))
+  // A finite but extreme threshold is valid; NaN/infinity is not.
+  match load.check_band(1.0e9, 2.0e9, min_return_loss_db=-1.0e300) {
+    Ok(check) => assert_true(check.passed)
+    Err(message) => fail(message)
+  }
+  let nan = 0.0 / 0.0
+  assert_true(load.check_band(1.0e9, 2.0e9, min_return_loss_db=nan) is Err(_))
+  let infinity = 1.0 / 0.0
+  assert_true(
+    load.check_band(1.0e9, 2.0e9, min_return_loss_db=infinity) is Err(_),
+  )
+  assert_true(
+    load.check_band(2.0e9, 1.0e9, max_insertion_loss_db=3.0) is Err(_),
+  )
+  assert_true(
+    load.check_band(1.0e9, 2.0e9, max_insertion_loss_db=3.0) is Err(_),
+  )
+}

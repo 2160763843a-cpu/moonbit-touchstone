@@ -1,8 +1,9 @@
 ///|
-/// Convert this network to another parameter kind (`S`, `Y` or `Z`),
-/// keeping frequencies and reference impedance. Returns an error if a
-/// required matrix inversion is singular (for example the Z matrix of an
-/// ideal through connection does not exist).
+/// Convert this network to another parameter kind (`S`, `Y`, `Z`, `H` or
+/// `G`), keeping frequencies and reference impedance. H and G are only
+/// defined for 2-port networks. Returns an error if a required matrix
+/// inversion is singular or a conversion denominator vanishes (for
+/// example the Z matrix of an ideal through connection does not exist).
 pub fn Network::to_kind(
   self : Network,
   kind : ParamKind,
@@ -42,11 +43,25 @@ pub fn Network::to_z(self : Network) -> Result[Network, String] {
 }
 
 ///|
-/// Convert a single parameter matrix between S/Y/Z kinds.
-/// `z0` is the reference impedance in ohms. Formulas use normalized
+/// Convert to H (hybrid) parameters, 2-port networks only.
+pub fn Network::to_h(self : Network) -> Result[Network, String] {
+  self.to_kind(H)
+}
+
+///|
+/// Convert to G (inverse hybrid) parameters, 2-port networks only.
+pub fn Network::to_g(self : Network) -> Result[Network, String] {
+  self.to_kind(G)
+}
+
+///|
+/// Convert a single parameter matrix between S/Y/Z/H/G kinds.
+/// `z0` is the reference impedance in ohms. S/Y/Z formulas use normalized
 /// matrices `z = Z / z0` and `y = Y * z0`:
 /// `S = (z - I)(z + I)^-1`, `z = (I + S)(I - S)^-1`,
 /// `S = (I - y)(I + y)^-1`, `y = (I - S)(I + S)^-1`.
+/// H and G are 2-port only; H/G↔Z/Y conversions are performed through S
+/// so every pair of kinds is supported.
 pub fn convert_matrix(
   matrix : Array[Array[Complex]],
   from : ParamKind,
@@ -92,6 +107,31 @@ pub fn convert_matrix(
       Ok(matrix_mul(matrix_sub(identity, y), inv))
     }
     (Z, Y) | (Y, Z) => matrix_inverse(matrix)
+    (S, H) => s_to_h(matrix, z0)
+    (H, S) => h_to_s(matrix, z0)
+    (S, G) => s_to_g(matrix, z0)
+    (G, S) => g_to_s(matrix, z0)
+    (H, G) | (G, H) => {
+      if !is_two_by_two(matrix) {
+        return Err("H/G parameters are only defined for 2-port networks")
+      }
+      // G is the matrix inverse of H (and vice versa) in physical units.
+      matrix_inverse(matrix)
+    }
+    (H, Z) | (H, Y) | (G, Z) | (G, Y) => {
+      let s = match convert_matrix(matrix, from, S, z0) {
+        Ok(v) => v
+        Err(message) => return Err(message)
+      }
+      convert_matrix(s, S, to, z0)
+    }
+    (Z, H) | (Y, H) | (Z, G) | (Y, G) => {
+      let s = match convert_matrix(matrix, from, S, z0) {
+        Ok(v) => v
+        Err(message) => return Err(message)
+      }
+      convert_matrix(s, S, to, z0)
+    }
     _ => Err("unsupported parameter conversion")
   }
 }
