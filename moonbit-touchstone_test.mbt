@@ -283,7 +283,7 @@ test "Touchstone 2.0 keyword header, reference and sections" {
     c(0.5 * 0.9999984769132877, 0.5 * 0.0017453283658983088),
     1.0e-12,
   )
-  assert_eq(network.noise[0].rn_normalized, 50.0)
+  assert_close(network.noise[0].rn_normalized, 50.0 / 75.0, 1.0e-12)
   // Default 21_12 order: S21 = 0.9, S12 = 0.8.
   assert_complex_close(network.param_at(0, 1, 0).unwrap(), c(0.9, 0.0), 1.0e-12)
   assert_complex_close(network.param_at(0, 0, 1).unwrap(), c(0.8, 0.0), 1.0e-12)
@@ -402,11 +402,10 @@ test "S to Z to S and S to Y to S round trips" {
 
 ///|
 test "parse Z-parameter file and convert to S" {
-  // Z matrix of the L network, file order 11 21 12 22.
+  // Z matrix of the L network in Touchstone 1.0 (normalized to R = 50),
+  // file order 11 21 12 22: Z = [[100, 50], [50, 50]] -> z = [[2, 1], [1, 1]].
   let network = unwrap_network(
-    @moonbit-touchstone.parse_s2p(
-      "# GHz Z RI R 50\n1.0  100 0  50 0  50 0  50 0\n",
-    ),
+    @moonbit-touchstone.parse_s2p("# GHz Z RI R 50\n1.0  2 0  1 0  1 0  1 0\n"),
   )
   assert_eq(network.kind, @moonbit-touchstone.ParamKind::Z)
   let s = unwrap_network(network.to_s())
@@ -1043,20 +1042,28 @@ test "noise data count mismatch and incomplete rows are errors" {
 
 ///|
 test "degenerate networks error instead of panicking" {
-  // Fully isolated 2-port: S21 = 0, so ABCD does not exist.
+  // Fully isolated 2-port (S11 = S22 = 1, S21 = S12 = 0):
+  // cascading with itself has singular internal reflection (1 - S22*S11 = 0)
+  // and de-embedding is non-invertible, while renormalization succeeds cleanly.
   let isolated = unwrap_network(
     @moonbit-touchstone.parse_s2p(
       "# GHz S RI R 50\n1.0  1 0  0 0  0 0  1 0\n2.0  1 0  0 0  0 0  1 0\n",
     ),
   )
   assert_true(isolated.cascade(isolated) is Err(_))
-  assert_true(isolated.renormalize(75.0) is Err(_))
+  let isolated_75 = unwrap_network(isolated.renormalize(75.0))
+  assert_complex_close(
+    isolated_75.param_at(0, 0, 0).unwrap(),
+    c(1.0, 0.0),
+    1.0e-12,
+  )
   assert_true(isolated.deembed_left(isolated) is Err(_))
-  // Ideal open 1-port cannot renormalize through Z.
+  // Ideal open 1-port renormalizes cleanly to S11 = 1 via the general formula.
   let open = unwrap_network(
     @moonbit-touchstone.parse_s1p("# GHz S RI R 50\n1.0  1 0\n"),
   )
-  assert_true(open.renormalize(75.0) is Err(_))
+  let open_75 = unwrap_network(open.renormalize(75.0))
+  assert_complex_close(open_75.param_at(0, 0, 0).unwrap(), c(1.0, 0.0), 1.0e-12)
   // Resample targets must be strictly increasing.
   assert_true(isolated.resample([1.5e9, 1.2e9]) is Err(_))
   assert_true(isolated.resample([1.0e9, 1.0e9]) is Err(_))
@@ -1223,11 +1230,11 @@ test "H and G conversions round trip complex S and reject singular cases" {
 
 ///|
 test "Touchstone H option line parses, converts and writes back" {
-  // Series 50 ohm resistor in H parameters, file order 11 21 12 22:
-  // H11 = 50, H21 = -1, H12 = 1, H22 = 0.
+  // Series 50 ohm resistor in Touchstone 1.0 H parameters (normalized to R = 50),
+  // file order 11 21 12 22: H11/50 = 1, H21 = -1, H12 = 1, H22*50 = 0.
   let text =
     #|# GHz H RI R 50
-    #|1.0  50 0  -1 0  1 0  0 0
+    #|1.0  1 0  -1 0  1 0  0 0
   let network = unwrap_network(@moonbit-touchstone.parse_s2p(text))
   assert_eq(network.kind, @moonbit-touchstone.ParamKind::H)
   assert_complex_close(
@@ -1638,7 +1645,7 @@ test "Touchstone 2.0 writer round-trips keywords, data and noise" {
     network.noise[0].gamma_opt,
     1.0e-9,
   )
-  assert_close(reparsed.noise[0].rn_normalized, 50.0, 1.0e-12)
+  assert_close(reparsed.noise[0].rn_normalized, 50.0 / 75.0, 1.0e-12)
   // Non-default format and unit also round-trip.
   let ma_text = network.to_touchstone_v2(
     format=@moonbit-touchstone.DataFormat::MA,
@@ -1649,12 +1656,12 @@ test "Touchstone 2.0 writer round-trips keywords, data and noise" {
   assert_close(ma_back.freq_at(0).unwrap(), 1.0e9, 1.0e-3)
   assert_complex_close(ma_back.param_at(0, 1, 0).unwrap(), c(0.9, 0.0), 1.0e-9)
   assert_eq(ma_back.noise.length(), 1)
-  // A network without noise writes a zero noise count and no noise section.
+  // A network without noise omits [Number of Noise Frequencies] and [Noise Data].
   let resistor = unwrap_network(
     @moonbit-touchstone.parse_s2p(series_resistor_text()),
   )
   let plain_v2 = resistor.to_touchstone_v2()
-  assert_true(plain_v2.contains("[Number of Noise Frequencies] 0\n"))
+  assert_true(!plain_v2.contains("[Number of Noise Frequencies]"))
   assert_true(!plain_v2.contains("[Noise Data]\n"))
   let plain_back = unwrap_network(@moonbit-touchstone.parse_s2p(plain_v2))
   assert_eq(plain_back.noise.length(), 0)
@@ -1825,8 +1832,10 @@ test "stability circles match hand-calculated centers and radii" {
     Ok(circles) => {
       assert_complex_close(circles.input.center, c(25.0 / 12.0, 0.0), 1.0e-12)
       assert_close(circles.input.radius, 5.0 / 12.0, 1.0e-12)
+      assert_true(!circles.input.stable_inside)
       assert_complex_close(circles.output.center, c(-5.0, 0.0), 1.0e-12)
       assert_close(circles.output.radius, 10.0, 1.0e-12)
+      assert_true(circles.output.stable_inside)
     }
     Err(message) => fail(message)
   }
@@ -2840,4 +2849,480 @@ test "independent NumPy reference values match MoonBit computations" {
     expected_b_renorm,
     1.0e-9,
   )
+}
+
+///|
+test "gain circles: complex S matrix uses conjugated center and matches available_gain" {
+  let z = c(0.0, 0.0)
+  // Unilateral complex S11 = 0.5i, S21 = 2: max available gain is 16/3 (~7.27 dB)
+  // at conjugate match Gamma_S = S11* = -0.5i.
+  let unilateral_complex = [[c(0.0, 0.5), z], [c(2.0, 0.0), z]]
+  let max_gain_db = 7.269987279362624
+  match
+    @moonbit-touchstone.available_gain_circle(unilateral_complex, max_gain_db) {
+    Ok(circle) => {
+      assert_complex_close(circle.center, c(0.0, -0.5), 1.0e-9)
+      assert_close(circle.radius, 0.0, 1.0e-6)
+      match
+        @moonbit-touchstone.available_gain(unilateral_complex, circle.center) {
+        Ok(g) => {
+          let g_db = 10.0 * @math.log10(g)
+          assert_close(g_db, max_gain_db, 1.0e-6)
+        }
+        Err(message) => fail(message)
+      }
+    }
+    Err(message) => fail(message)
+  }
+  // General complex 2-port: every sampled point on available/power gain circles
+  // must achieve the requested target gain.
+  let s = [[c(0.2, 0.3), c(0.05, -0.08)], [c(1.8, -0.9), c(-0.15, 0.25)]]
+  let target_db = 4.0
+  let target_lin = @math.pow(10.0, target_db / 10.0)
+  let ga_circle = match
+    @moonbit-touchstone.available_gain_circle(s, target_db) {
+    Ok(v) => v
+    Err(message) => fail(message)
+  }
+  let gp_circle = match @moonbit-touchstone.power_gain_circle(s, target_db) {
+    Ok(v) => v
+    Err(message) => fail(message)
+  }
+  let s11 = s[0][0]
+  let s12 = s[0][1]
+  let s21 = s[1][0]
+  let s22 = s[1][1]
+  let one = c(1.0, 0.0)
+  for angle in [0.0, 1.0, 2.5, 4.0] {
+    let gs = ga_circle.center +
+      @moonbit-touchstone.Complex::from_polar(ga_circle.radius, angle)
+    match @moonbit-touchstone.available_gain(s, gs) {
+      Ok(g) => assert_close(g, target_lin, 1.0e-9)
+      Err(message) => fail(message)
+    }
+    let gl = gp_circle.center +
+      @moonbit-touchstone.Complex::from_polar(gp_circle.radius, angle)
+    let denom = one - s22 * gl
+    let gamma_in = s11 + s12 * s21 * gl / denom
+    let gp = (1.0 - gl.abs_sq()) *
+      s21.abs_sq() /
+      (denom.abs_sq() * (1.0 - gamma_in.abs_sq()))
+    assert_close(gp, target_lin, 1.0e-9)
+  }
+}
+
+///|
+test "Touchstone 1.0 normalizes Y/Z/H/G by R while Touchstone 2.0 keeps physical units" {
+  // L network at R = 50:
+  // Z = [[100, 50], [50, 50]] ohm -> v1.0 normalized z = [[2, 1], [1, 1]]
+  // Y = [[0.02, -0.02], [-0.02, 0.04]] S -> v1.0 normalized y = [[1, -1], [-1, 2]]
+  // H = [[50, 1], [-1, 0.02]] -> v1.0 normalized h = [[1, 1], [-1, 1]]
+  // G = [[0.01, -0.5], [0.5, 25]] -> v1.0 normalized g = [[0.5, -0.5], [0.5, 0.5]]
+  let v1_z = unwrap_network(
+    @moonbit-touchstone.parse_s2p("# GHz Z RI R 50\n1.0  2 0  1 0  1 0  1 0\n"),
+  )
+  assert_complex_close(v1_z.param_at(0, 0, 0).unwrap(), c(100.0, 0.0), 1.0e-9)
+  assert_complex_close(v1_z.param_at(0, 0, 1).unwrap(), c(50.0, 0.0), 1.0e-9)
+  let v1_z_s = unwrap_network(v1_z.to_s())
+  assert_complex_close(v1_z_s.param_at(0, 0, 0).unwrap(), c(0.2, 0.0), 1.0e-9)
+  let v1_z_back = unwrap_network(
+    @moonbit-touchstone.parse_s2p(v1_z.to_touchstone()),
+  )
+  assert_complex_close(
+    v1_z_back.param_at(0, 0, 0).unwrap(),
+    c(100.0, 0.0),
+    1.0e-9,
+  )
+  let v1_y = unwrap_network(
+    @moonbit-touchstone.parse_s2p(
+      "# GHz Y RI R 50\n1.0  1 0  -1 0  -1 0  2 0\n",
+    ),
+  )
+  assert_complex_close(v1_y.param_at(0, 0, 0).unwrap(), c(0.02, 0.0), 1.0e-12)
+  assert_complex_close(v1_y.param_at(0, 1, 1).unwrap(), c(0.04, 0.0), 1.0e-12)
+  let v1_y_back = unwrap_network(
+    @moonbit-touchstone.parse_s2p(v1_y.to_touchstone()),
+  )
+  assert_complex_close(
+    v1_y_back.param_at(0, 1, 1).unwrap(),
+    c(0.04, 0.0),
+    1.0e-12,
+  )
+  let v1_h = unwrap_network(
+    @moonbit-touchstone.parse_s2p("# GHz H RI R 50\n1.0  1 0  -1 0  1 0  1 0\n"),
+  )
+  assert_complex_close(v1_h.param_at(0, 0, 0).unwrap(), c(50.0, 0.0), 1.0e-9)
+  assert_complex_close(v1_h.param_at(0, 1, 1).unwrap(), c(0.02, 0.0), 1.0e-12)
+  let v1_h_back = unwrap_network(
+    @moonbit-touchstone.parse_s2p(v1_h.to_touchstone()),
+  )
+  assert_complex_close(
+    v1_h_back.param_at(0, 0, 0).unwrap(),
+    c(50.0, 0.0),
+    1.0e-9,
+  )
+  assert_complex_close(
+    v1_h_back.param_at(0, 1, 1).unwrap(),
+    c(0.02, 0.0),
+    1.0e-12,
+  )
+  let v1_g = unwrap_network(
+    @moonbit-touchstone.parse_s2p(
+      "# GHz G RI R 50\n1.0  0.5 0  0.5 0  -0.5 0  0.5 0\n",
+    ),
+  )
+  assert_complex_close(v1_g.param_at(0, 0, 0).unwrap(), c(0.01, 0.0), 1.0e-12)
+  assert_complex_close(v1_g.param_at(0, 1, 1).unwrap(), c(25.0, 0.0), 1.0e-9)
+  let v1_g_back = unwrap_network(
+    @moonbit-touchstone.parse_s2p(v1_g.to_touchstone()),
+  )
+  assert_complex_close(
+    v1_g_back.param_at(0, 1, 1).unwrap(),
+    c(25.0, 0.0),
+    1.0e-9,
+  )
+  // Touchstone 2.0 stores physical (unnormalized) Y/Z/H/G directly.
+  let v2_z_text =
+    #|[Version] 2.0
+    #|# GHz Z RI R 50
+    #|[Number of Ports] 2
+    #|[Number of Frequencies] 1
+    #|[Reference] 50 50
+    #|[Network Data]
+    #|1.0  100 0  50 0  50 0  50 0
+    #|[End]
+  let v2_z = unwrap_network(@moonbit-touchstone.parse_s2p(v2_z_text))
+  assert_complex_close(v2_z.param_at(0, 0, 0).unwrap(), c(100.0, 0.0), 1.0e-9)
+  let v2_z_back = unwrap_network(
+    @moonbit-touchstone.parse_s2p(v2_z.to_touchstone_v2()),
+  )
+  assert_complex_close(
+    v2_z_back.param_at(0, 0, 0).unwrap(),
+    c(100.0, 0.0),
+    1.0e-9,
+  )
+}
+
+///|
+test "Touchstone 2.0 [Noise Data] Rn is physical ohms (unnormalized)" {
+  let text =
+    #|[Version] 2.0
+    #|# GHz S MA R 50
+    #|[Number of Ports] 2
+    #|[Number of Frequencies] 1
+    #|[Number of Noise Frequencies] 1
+    #|[Reference] 50 50
+    #|[Network Data]
+    #|1.0  0.15 -140  8.0 -28  0.02 5  0.14 20
+    #|[Noise Data]
+    #|1.0  0.0  0.5 0  12.5
+    #|[End]
+  let network = unwrap_network(@moonbit-touchstone.parse_s2p(text))
+  assert_eq(network.noise.length(), 1)
+  // 12.5 ohm physical Rn in a 50 ohm system -> rn_normalized = 0.25.
+  assert_close(network.noise[0].rn_normalized, 0.25, 1.0e-12)
+  // F(Gamma_s=0) = 1 + 4 * 0.25 * 0.5^2 / (1 * 1.5^2) = 10/9.
+  match network.noise_factor(1.0e9, c(0.0, 0.0)) {
+    Ok(f) => assert_close(f, 10.0 / 9.0, 1.0e-12)
+    Err(message) => fail(message)
+  }
+  let v2 = network.to_touchstone_v2()
+  assert_true(v2.contains("12.5"), msg=v2)
+  let back = unwrap_network(@moonbit-touchstone.parse_s2p(v2))
+  assert_close(back.noise[0].rn_normalized, 0.25, 1.0e-12)
+}
+
+///|
+test "Touchstone 1.0 .s2p trailing noise data parses with normalized Rn" {
+  let text =
+    #|! Touchstone 1.0 2-port LNA with trailing noise parameters
+    #|# GHz S RI R 50
+    #|1.0  0.1 0  0.9 0  0.05 0  0.2 0
+    #|2.0  0.15 0  0.85 0  0.06 0  0.25 0
+    #|! Noise section starts when frequency drops (<= previous frequency)
+    #|1.0  1.5  0.3 45  0.18
+    #|2.0  1.8  0.35 30  0.20
+  let network = unwrap_network(@moonbit-touchstone.parse_s2p(text))
+  assert_eq(network.point_count(), 2)
+  assert_eq(network.noise.length(), 2)
+  assert_close(network.noise[0].freq, 1.0e9, 1.0e-3)
+  assert_close(network.noise[0].nf_min_db, 1.5, 1.0e-12)
+  assert_close(network.noise[0].rn_normalized, 0.18, 1.0e-12)
+  assert_close(network.noise[1].freq, 2.0e9, 1.0e-3)
+  assert_close(network.noise[1].rn_normalized, 0.20, 1.0e-12)
+  // Single-point v1.0 .s2p with noise at the same frequency (f <= prev_f).
+  let single_text = "# GHz S RI R 50\n1.0  0.1 0  0.9 0  0.05 0  0.2 0\n1.0  1.5  0.3 45  0.18\n"
+  let single = unwrap_network(@moonbit-touchstone.parse_s2p(single_text))
+  assert_eq(single.point_count(), 1)
+  assert_eq(single.noise.length(), 1)
+  assert_close(single.noise[0].rn_normalized, 0.18, 1.0e-12)
+  // v1.0 writer preserves trailing noise rows and round-trips.
+  let v1_out = network.to_touchstone()
+  let v1_back = unwrap_network(@moonbit-touchstone.parse_s2p(v1_out))
+  assert_eq(v1_back.point_count(), 2)
+  assert_eq(v1_back.noise.length(), 2)
+  assert_close(v1_back.noise[0].rn_normalized, 0.18, 1.0e-12)
+}
+
+///|
+test "time_domain_response rejects excessive FFT size" {
+  // f_max = 1 GHz, freq_step_hz = 10 kHz -> k_max = 100,000, requires N = 262,144
+  // which exceeds MAX_FFT_SIZE and must return Err instead of OOM/overflow.
+  let network = make_s21_network([0.0, 1.0e9], [c(1.0, 0.0), c(1.0, 0.0)])
+  assert_true(
+    network.time_domain_response(row=1, col=0, freq_step_hz=1.0e4) is Err(_),
+  )
+  // Extreme Int32-overflow ratio (previously infinite-looped when doubling n).
+  let narrow = make_s21_network([5.9e9, 6.0e9], [c(1.0, 0.0), c(1.0, 0.0)])
+  assert_true(
+    narrow.time_domain_response(row=1, col=0, freq_step_hz=10.0) is Err(_),
+  )
+  assert_true(
+    narrow.time_domain_response(row=1, col=0, freq_step_hz=1.0e-6) is Err(_),
+  )
+  assert_true(@moonbit-touchstone.MAX_FFT_SIZE == 65536)
+}
+
+///|
+test "two-port APIs reject 3x2 non-square matrices" {
+  let z = c(0.0, 0.0)
+  let three_by_two = [
+    [c(0.1, 0.0), c(0.2, 0.0)],
+    [c(0.3, 0.0), c(0.4, 0.0)],
+    [c(0.5, 0.0), c(0.6, 0.0)],
+  ]
+  assert_true(@moonbit-touchstone.s_to_abcd(three_by_two, 50.0) is Err(_))
+  assert_true(@moonbit-touchstone.abcd_to_s(three_by_two, 50.0) is Err(_))
+  assert_true(@moonbit-touchstone.s_to_h(three_by_two, 50.0) is Err(_))
+  assert_true(@moonbit-touchstone.h_to_s(three_by_two, 50.0) is Err(_))
+  assert_true(@moonbit-touchstone.s_to_g(three_by_two, 50.0) is Err(_))
+  assert_true(@moonbit-touchstone.g_to_s(three_by_two, 50.0) is Err(_))
+  assert_true(@moonbit-touchstone.s_delta(three_by_two) is Err(_))
+  assert_true(@moonbit-touchstone.stability(three_by_two) is Err(_))
+  assert_true(@moonbit-touchstone.available_gain(three_by_two, z) is Err(_))
+  assert_true(@moonbit-touchstone.stability_circles(three_by_two) is Err(_))
+  assert_true(
+    @moonbit-touchstone.available_gain_circle(three_by_two, 0.0) is Err(_),
+  )
+  assert_true(
+    @moonbit-touchstone.power_gain_circle(three_by_two, 0.0) is Err(_),
+  )
+  let bad_mm : @moonbit-touchstone.MixedModeS = {
+    sdd: three_by_two,
+    sdc: [[z, z], [z, z]],
+    scd: [[z, z], [z, z]],
+    scc: [[z, z], [z, z]],
+  }
+  assert_true(bad_mm.to_matrix() is Err(_))
+}
+
+///|
+test "renormalize handles 1-port open and 2-port S21=0; cascade handles S21=0 via Redheffer" {
+  // 1-port ideal open (S11 = 1) remains S11 = 1 at any reference impedance.
+  let open = unwrap_network(
+    @moonbit-touchstone.parse_s1p("# GHz S RI R 50\n1.0  1 0\n"),
+  )
+  let open_75 = unwrap_network(open.renormalize(75.0))
+  assert_complex_close(open_75.param_at(0, 0, 0).unwrap(), c(1.0, 0.0), 1.0e-12)
+  // 2-port open switch (S21 = 0, S11 = 0.2, S22 = 0.3) renormalizes cleanly
+  // via S' = (S - gamma*I)(I - gamma*S)^-1 with gamma = (75-50)/(75+50) = 0.2.
+  let open_switch = unwrap_network(
+    @moonbit-touchstone.parse_s2p(
+      "# GHz S RI R 50\n1.0  0.2 0  0 0  0 0  0.3 0\n",
+    ),
+  )
+  let sw_75 = unwrap_network(open_switch.renormalize(75.0))
+  assert_complex_close(sw_75.param_at(0, 0, 0).unwrap(), c(0.0, 0.0), 1.0e-12)
+  assert_complex_close(sw_75.param_at(0, 1, 0).unwrap(), c(0.0, 0.0), 1.0e-12)
+  assert_complex_close(
+    sw_75.param_at(0, 1, 1).unwrap(),
+    c(0.1 / 0.94, 0.0),
+    1.0e-12,
+  )
+  // Redheffer cascade supports S21 = 0 (open switch followed by series resistor).
+  let resistor = unwrap_network(
+    @moonbit-touchstone.parse_s2p(series_resistor_text()),
+  )
+  let cascaded = unwrap_network(open_switch.cascade(resistor))
+  assert_complex_close(
+    cascaded.param_at(0, 0, 0).unwrap(),
+    c(0.2, 0.0),
+    1.0e-12,
+  )
+  assert_complex_close(
+    cascaded.param_at(0, 1, 0).unwrap(),
+    c(0.0, 0.0),
+    1.0e-12,
+  )
+  // S22 = B22 + B21*A22*B12 / (1 - A22*B11) = 1/3 + (2/3)*0.3*(2/3) / (1 - 0.1) = 13/27.
+  assert_complex_close(
+    cascaded.param_at(0, 1, 1).unwrap(),
+    c(13.0 / 27.0, 0.0),
+    1.0e-12,
+  )
+}
+
+///|
+test "complex division and reciprocal avoid overflow and underflow; near-singular inverse fails" {
+  let small = c(1.0e-200, 2.0e-200)
+  let huge = c(1.0e200, 2.0e200)
+  assert_complex_close(small / small, c(1.0, 0.0), 1.0e-12)
+  assert_complex_close(huge / huge, c(1.0, 0.0), 1.0e-12)
+  assert_complex_close(small.reciprocal(), c(2.0e199, -4.0e199), 1.0e188)
+  assert_complex_close(huge.reciprocal(), c(2.0e-201, -4.0e-201), 1.0e-212)
+  // Perturbed ideal through: I - S has pivot ~1e-15 (numerically singular).
+  let near_singular = [
+    [c(1.0e-15, 0.0), c(1.0, 0.0)],
+    [c(1.0, 0.0), c(0.0, 0.0)],
+  ]
+  assert_true(
+    @moonbit-touchstone.convert_matrix(
+      near_singular,
+      @moonbit-touchstone.ParamKind::S,
+      @moonbit-touchstone.ParamKind::Z,
+      50.0,
+    )
+    is Err(_),
+  )
+}
+
+///|
+test "input_impedance_at uses per-port reference impedance" {
+  let text =
+    #|[Version] 2.0
+    #|# GHz S RI R 50
+    #|[Number of Ports] 2
+    #|[Number of Frequencies] 1
+    #|[Reference] 50 75
+    #|[Network Data]
+    #|1.0  0.3333333333333333 0  0 0  0 0  0.3333333333333333 0
+    #|[End]
+  let network = unwrap_network(@moonbit-touchstone.parse_s2p(text))
+  // Port 1 (z0 = 50): S11 = 1/3 -> Zin = 100 ohm.
+  match network.input_impedance_at(0, port=0) {
+    Ok(zin) => assert_complex_close(zin, c(100.0, 0.0), 1.0e-9)
+    Err(message) => fail(message)
+  }
+  // Port 2 (z0 = 75): S22 = 1/3 -> Zin = 150 ohm.
+  match network.input_impedance_at(0, port=1) {
+    Ok(zin) => assert_complex_close(zin, c(150.0, 0.0), 1.0e-9)
+    Err(message) => fail(message)
+  }
+}
+
+///|
+test "to_csv disambiguates 10+ ports, to_json preserves refs and noise, v2 omits unused noise header" {
+  // 11-port network: S1,11 and S11,1 must have distinct CSV column headers.
+  let n = 11
+  let zero_mat = Array::makei(n, fn(_) {
+    Array::makei(n, fn(_) { c(0.0, 0.0) })
+  })
+  let net11 : @moonbit-touchstone.Network = {
+    ports: n,
+    z0: 50.0,
+    kind: @moonbit-touchstone.ParamKind::S,
+    freqs: [1.0e9],
+    matrices: [zero_mat],
+    noise: [],
+    reference_impedances: Array::make(n, 50.0),
+  }
+  let csv11 = net11.to_csv()
+  assert_true(csv11.contains("s1_11_re,s1_11_im"), msg=csv11)
+  assert_true(csv11.contains("s11_1_re,s11_1_im"), msg=csv11)
+  // 11-port v2 output must not emit [Number of Noise Frequencies].
+  assert_true(
+    !net11.to_touchstone_v2().contains("[Number of Noise Frequencies]"),
+  )
+  // to_json preserves per-port reference_impedances and noise parameters.
+  let v2_text =
+    #|[Version] 2.0
+    #|# GHz S RI R 50
+    #|[Number of Ports] 2
+    #|[Number of Frequencies] 1
+    #|[Number of Noise Frequencies] 1
+    #|[Reference] 50 75
+    #|[Network Data]
+    #|1.0  0.1 0  0.9 0  0.05 0  0.2 0
+    #|[Noise Data]
+    #|1.0  1.5  0.3 45  9.0
+    #|[End]
+  let net2 = unwrap_network(@moonbit-touchstone.parse_s2p(v2_text))
+  let json = net2.to_json()
+  assert_true(json.contains("\"reference_impedances\":[50,75]"), msg=json)
+  assert_true(json.contains("\"noise\":[{"), msg=json)
+  assert_true(json.contains("\"nf_min_db\":1.5"), msg=json)
+}
+
+///|
+test "group_delay_at unwraps two-step interior differences over 180 degrees" {
+  // Ideal 1 ns delay line with df = 1/3.6 GHz -> -100 degrees per adjacent step
+  // (-200 degrees across lo..hi, which wraps to +160 degrees if unwrapped in one jump).
+  let df = 1.0e9 / 3.6
+  let freqs = [0.0, df, 2.0 * df]
+  let s21s = [
+    @moonbit-touchstone.Complex::from_polar_deg(1.0, 0.0),
+    @moonbit-touchstone.Complex::from_polar_deg(1.0, -100.0),
+    @moonbit-touchstone.Complex::from_polar_deg(1.0, -200.0),
+  ]
+  let line = make_s21_network(freqs, s21s)
+  match line.group_delay_at(1) {
+    Ok(tau) => assert_close(tau, 1.0e-9, 1.0e-15)
+    Err(message) => fail(message)
+  }
+}
+
+///|
+test "stability mu preserves numerator sign when denominator is zero" {
+  let z = c(0.0, 0.0)
+  // Unstable unilateral device: |S11| = 2 > 1, S22 = S12 = S21 = 0 -> mu = -inf.
+  match @moonbit-touchstone.stability([[c(2.0, 0.0), z], [z, z]]) {
+    Ok(fig) => {
+      assert_true(fig.mu.is_neg_inf())
+      assert_true(!fig.unconditionally_stable)
+    }
+    Err(message) => fail(message)
+  }
+  // Borderline |S11| = 1, S22 = S12 = S21 = 0 -> 0/0 = NaN.
+  match @moonbit-touchstone.stability([[c(1.0, 0.0), z], [z, z]]) {
+    Ok(fig) => {
+      assert_true(fig.mu.is_nan())
+      assert_true(!fig.unconditionally_stable)
+    }
+    Err(message) => fail(message)
+  }
+  // Active device with |S22| = 2 > 1 (origin Gamma_S = 0 is unstable):
+  // denom = |S11|^2 - |Delta|^2 = -0.0625 < 0 -> stable region is inside.
+  let active_s = [[z, c(0.5, 0.0)], [c(0.5, 0.0), c(2.0, 0.0)]]
+  match @moonbit-touchstone.input_stability_circle(active_s) {
+    Ok(circle) => {
+      assert_complex_close(circle.center, c(-8.0, 0.0), 1.0e-12)
+      assert_close(circle.radius, 4.0, 1.0e-12)
+      assert_true(circle.stable_inside)
+    }
+    Err(message) => fail(message)
+  }
+}
+
+///|
+test "parse_touchstone_auto infers standard multi-line .s3p and .s4p files" {
+  // Standard Touchstone 1.0 3-port layout: 3 pairs on line 1 (7 tokens),
+  // 3 pairs on line 2 (6 tokens), 3 pairs on line 3 (6 tokens).
+  let std_s3p =
+    #|# GHz S RI R 50
+    #|1.0  0 0  0.5 0  0.5 0
+    #|     0.5 0  0 0  0.5 0
+    #|     0.5 0  0.5 0  0 0
+  let s3 = unwrap_network(@moonbit-touchstone.parse_touchstone_auto(std_s3p))
+  assert_eq(s3.ports, 3)
+  assert_complex_close(s3.param_at(0, 0, 1).unwrap(), c(0.5, 0.0), 1.0e-12)
+  // Repo's multi-line 3-port and 4-port fixtures (line 1 has 9 tokens!).
+  let splitter = unwrap_network(
+    @moonbit-touchstone.parse_touchstone_auto(three_port_splitter_text()),
+  )
+  assert_eq(splitter.ports, 3)
+  let coupler = unwrap_network(
+    @moonbit-touchstone.parse_touchstone_auto(four_port_coupler_text()),
+  )
+  assert_eq(coupler.ports, 4)
+  assert_coupler_matrix(coupler, 1.0e-12)
 }

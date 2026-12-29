@@ -58,7 +58,7 @@ fn gain_circle(
   }
   let radius_sq = if discriminant < 0.0 { 0.0 } else { discriminant }
   let radius = @math.pow(radius_sq, 0.5) / denominator.abs()
-  let center = b_term.scale(-1.0).div_real(denominator)
+  let center = b_term.conj().scale(-1.0).div_real(denominator)
   Ok({ center, radius, })
 }
 

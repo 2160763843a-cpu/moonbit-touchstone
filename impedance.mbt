@@ -68,8 +68,12 @@ pub fn Network::input_impedance_at(
     Ok(v) => v
     Err(e) => return Err(e)
   }
+  let port_z0 = match s.reference_impedances.get(port) {
+    Some(value) => value
+    None => s.z0
+  }
   match s.param_at(index, port, port) {
-    Some(gamma) => input_impedance(gamma, s.z0)
+    Some(gamma) => input_impedance(gamma, port_z0)
     None => Err("frequency point index \{index} out of range")
   }
 }
@@ -92,12 +96,16 @@ pub fn Network::smith_chart_csv(self : Network) -> Result[String, String] {
   builder.write_string(
     "freq_hz,gamma_re,gamma_im,zin_re,zin_im,znorm_re,znorm_im\n",
   )
+  let port0_z0 = match s.reference_impedances.get(0) {
+    Some(value) => value
+    None => s.z0
+  }
   for i, matrix in s.matrices {
     let gamma = matrix[0][0]
     let (zin_re, zin_im, znorm_re, znorm_im) = match
-      input_impedance(gamma, s.z0) {
+      input_impedance(gamma, port0_z0) {
       Ok(zin) => {
-        let znorm = normalized_impedance(zin, s.z0)
+        let znorm = normalized_impedance(zin, port0_z0)
         (
           format_csv_number(zin.re),
           format_csv_number(zin.im),

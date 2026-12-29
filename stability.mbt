@@ -55,11 +55,18 @@ pub fn stability(s : Array[Array[Complex]]) -> Result[Stability, String] {
   } else {
     numerator / (2.0 * transmission)
   }
+  let mu_num = 1.0 - s11.abs_sq()
   let mu_denominator = (s22 - delta * s11.conj()).abs() + transmission
   let mu = if mu_denominator == 0.0 {
-    @double.infinity
+    if mu_num > 0.0 {
+      @double.infinity
+    } else if mu_num < 0.0 {
+      -@double.infinity
+    } else {
+      0.0 / 0.0
+    }
   } else {
-    (1.0 - s11.abs_sq()) / mu_denominator
+    mu_num / mu_denominator
   }
   let delta_abs = delta.abs()
   Ok({ k, delta_abs, mu, unconditionally_stable: k > 1.0 && delta_abs < 1.0, })

@@ -3,36 +3,43 @@
 ///
 /// - `moon run cmd/main` runs the embedded demo (ideal 50 ohm series
 ///   resistor): summary report, CSV export, cascade and renormalization.
-/// - `moon run cmd/main -- path/to/file.s2p` (or `.s1p` / `.s3p` / `.s4p`)
-///   reads a real Touchstone file, prints its summary report, CSV export
-///   and Smith-chart CSV. The port count comes from the file extension.
+/// - `moon run cmd/main -- path/to/file.sNp` (e.g. `.s1p`, `.s2p`, `.s4p`,
+///   `.s5p`, `.s8p`) or `.ts` reads a Touchstone file, prints its summary
+///   report, CSV export and Smith-chart CSV. Unknown extensions return an
+///   error with a non-zero exit code instead of falling back to the demo.
 async fn main {
-  match select_touchstone_path(@env.args()) {
-    Some(file) => run_file(file)
-    None => run_demo()
+  match parse_cli_args(@env.args()) {
+    Demo => run_demo()
+    Help => print_usage()
+    File(path, ports) => run_file(path, ports)
+    Error(message) => {
+      println("error: \{message}")
+      @env.exit(1)
+    }
   }
 }
 
 ///|
+fn print_usage() -> Unit {
+  println("Usage:")
+  println("  moon run cmd/main                       Run embedded demo")
+  println(
+    "  moon run cmd/main -- <file.sNp|file.ts> Parse and report a Touchstone file",
+  )
+}
+
+///|
 /// Read, parse and report one Touchstone file from disk.
-async fn run_file(path : String) -> Unit {
+async fn run_file(path : String, ports_opt : Int32?) -> Unit {
   let text = @fs.read_text(path) catch {
     _ => {
       println("error: cannot read file: \{path}")
       @env.exit(1)
     }
   }
-  let lower = path.to_lower()
-  let parsed = if lower.has_suffix(".s1p") {
-    @touchstone.parse_s1p(text)
-  } else if lower.has_suffix(".s2p") {
-    @touchstone.parse_s2p(text)
-  } else if lower.has_suffix(".s3p") {
-    @touchstone.parse_s3p(text)
-  } else if lower.has_suffix(".s4p") {
-    @touchstone.parse_s4p(text)
-  } else {
-    @touchstone.parse_touchstone_auto(text)
+  let parsed = match ports_opt {
+    Some(ports) => @touchstone.parse_touchstone(text, ports)
+    None => @touchstone.parse_touchstone_auto(text)
   }
   let network = match parsed {
     Ok(n) => n
@@ -105,19 +112,85 @@ fn run_demo() -> Unit {
 }
 
 ///|
-/// Pick the first command-line argument that names a Touchstone file
-/// (`.s1p` / `.s2p` / `.s3p` / `.s4p`, case-insensitive), ignoring the
-/// executable prefix and any other arguments. `None` means: run the
-/// embedded demo.
-fn select_touchstone_path(args : Array[String]) -> String? {
-  for arg in args {
-    let lower = arg.to_lower()
-    if lower.has_suffix(".s1p") ||
-      lower.has_suffix(".s2p") ||
-      lower.has_suffix(".s3p") ||
-      lower.has_suffix(".s4p") {
-      return Some(arg)
+priv enum CliAction {
+  Demo
+  Help
+  File(String, Int32?)
+  Error(String)
+}
+
+///|
+/// Extract port count from a Touchstone extension: `.s<N>p` (`N >= 1`)
+/// yields `Ok(Some(N))`, `.ts` yields `Ok(None)` (auto-detect), and any
+/// other extension returns an explicit error.
+fn parse_touchstone_ext_ports(path : String) -> Result[Int32?, String] {
+  let lower = path.to_lower()
+  let parts = Array::from_iter(lower.split("."))
+  if parts.length() >= 2 {
+    let ext = parts[parts.length() - 1].to_owned()
+    if !ext.contains("/") && !ext.contains("\\") {
+      if ext == "ts" {
+        return Ok(None)
+      }
+      if ext.length() >= 3 && ext.has_prefix("s") && ext.has_suffix("p") {
+        let digits = ext[1:ext.length() - 1]
+        let mut ports = 0
+        let mut valid = digits.length() > 0
+        for ch in digits {
+          if ch >= '0' && ch <= '9' {
+            if ports > 1000000 {
+              valid = false
+              break
+            }
+            ports = ports * 10 + (ch.to_int() - '0'.to_int())
+          } else {
+            valid = false
+            break
+          }
+        }
+        if valid && ports >= 1 {
+          return Ok(Some(ports))
+        }
+      }
     }
   }
-  None
+  Err(
+    "unsupported file extension for '\{path}': expected .s<N>p (e.g. .s1p, .s2p, .s5p, .s8p) or .ts",
+  )
+}
+
+///|
+/// Parse command-line arguments (skipping executable and `node <script>`
+/// prefixes). Empty user arguments run the demo; `-h`/`--help` prints
+/// usage; `.s<N>p` / `.ts` runs file mode; unknown extensions error.
+fn parse_cli_args(args : Array[String]) -> CliAction {
+  let mut start = if args.length() > 0 { 1 } else { 0 }
+  if args.length() >= 2 {
+    let exe = args[0].to_lower()
+    if exe == "node" ||
+      exe.has_suffix("/node") ||
+      exe.has_suffix("\\node") ||
+      exe.has_suffix("node.exe") {
+      start = 2
+    }
+  }
+  let user_args : Array[String] = []
+  for i in start..<args.length() {
+    if args[i] != "--" {
+      user_args.push(args[i])
+    }
+  }
+  if user_args.length() == 0 {
+    return Demo
+  }
+  for arg in user_args {
+    if arg == "-h" || arg == "--help" {
+      return Help
+    }
+  }
+  let path = user_args[0]
+  match parse_touchstone_ext_ports(path) {
+    Ok(ports) => File(path, ports)
+    Err(message) => Error(message)
+  }
 }

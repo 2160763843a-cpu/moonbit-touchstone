@@ -9,9 +9,15 @@ pub fn Network::to_csv(self : Network) -> String {
   builder.write_string("freq_hz")
   for row in 0..<self.ports {
     for col in 0..<self.ports {
-      builder.write_string(
-        ",\{prefix}\{row + 1}\{col + 1}_re,\{prefix}\{row + 1}\{col + 1}_im",
-      )
+      if self.ports >= 10 {
+        builder.write_string(
+          ",\{prefix}\{row + 1}_\{col + 1}_re,\{prefix}\{row + 1}_\{col + 1}_im",
+        )
+      } else {
+        builder.write_string(
+          ",\{prefix}\{row + 1}\{col + 1}_re,\{prefix}\{row + 1}\{col + 1}_im",
+        )
+      }
     }
   }
   builder.write_string("\n")
@@ -31,16 +37,30 @@ pub fn Network::to_csv(self : Network) -> String {
 
 ///|
 /// Export the dataset as a JSON string with the shape:
-/// `{"ports":2,"z0":50,"kind":"S","points":[{"freq_hz":1e9,
-/// "matrix":[[{"re":0,"im":0},...],...]},...]}`.
+/// `{"ports":2,"z0":50,"reference_impedances":[50,50],"kind":"S",
+/// "points":[{"freq_hz":1e9,"matrix":[[{"re":0,"im":0},...],...]},...],
+/// "noise":[{"freq_hz":1e9,"nf_min_db":1.5,"gamma_opt":{"re":0,"im":0},
+/// "rn_normalized":0.18},...]}`.
 /// Non-finite numbers (which valid Touchstone data should not contain)
 /// are emitted as `null` to keep the output valid JSON.
 pub fn Network::to_json(self : Network) -> String {
   let builder = StringBuilder()
+  let refs = if self.reference_impedances.length() == self.ports {
+    self.reference_impedances
+  } else {
+    Array::make(self.ports, self.z0)
+  }
   builder.write_string(
     "{" +
-    "\"ports\":\{self.ports},\"z0\":\{json_number(self.z0)},\"kind\":\"\{self.kind.name()}\",\"points\":[",
+    "\"ports\":\{self.ports},\"z0\":\{json_number(self.z0)},\"reference_impedances\":[",
   )
+  for i, value in refs {
+    if i > 0 {
+      builder.write_string(",")
+    }
+    builder.write_string(json_number(value))
+  }
+  builder.write_string("],\"kind\":\"\{self.kind.name()}\",\"points\":[")
   for i, matrix in self.matrices {
     if i > 0 {
       builder.write_string(",")
@@ -65,6 +85,19 @@ pub fn Network::to_json(self : Network) -> String {
       builder.write_string("]")
     }
     builder.write_string("]}")
+  }
+  builder.write_string("],\"noise\":[")
+  for i, row in self.noise {
+    if i > 0 {
+      builder.write_string(",")
+    }
+    builder.write_string(
+      "{" +
+      "\"freq_hz\":\{json_number(row.freq)}," +
+      "\"nf_min_db\":\{json_number(row.nf_min_db)}," +
+      "\"gamma_opt\":{\"re\":\{json_number(row.gamma_opt.re)},\"im\":\{json_number(row.gamma_opt.im)}}," +
+      "\"rn_normalized\":\{json_number(row.rn_normalized)}}",
+    )
   }
   builder.write_string("]}")
   builder.to_string()

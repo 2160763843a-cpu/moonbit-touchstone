@@ -1,6 +1,6 @@
 {
-  "description": "Independent NumPy reference values for moonbit-touchstone validation",
-  "engine": "numpy 2.0.2 (scikit-rf not installed)",
+  "description": "Independent reference values for moonbit-touchstone validation",
+  "engine": "numpy 2.0.2 (analytic formulas; scikit-rf not installed)",
   "frequency_hz": 1000000000.0,
   "input_a_s": [
     [
@@ -204,5 +204,6 @@
     ]
   },
   "scikit_rf_available": false,
+  "scikit_rf_used": false,
   "z0": 50.0
 }

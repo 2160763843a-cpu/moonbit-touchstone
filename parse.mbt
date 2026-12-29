@@ -51,6 +51,7 @@ pub const MAX_LINE_LENGTH : Int32 = 65536
 /// Defaults follow the Touchstone 1.0 specification: GHz, S parameters,
 /// MA format, 50 ohm reference.
 priv struct ParseOptions {
+  mut is_v2 : Bool
   mut freq_scale : Double // multiply file frequencies by this to get Hz
   mut kind : ParamKind
   mut format : DataFormat
@@ -74,6 +75,7 @@ priv struct ParseOptions {
 ///|
 fn default_options() -> ParseOptions {
   {
+    is_v2: false,
     freq_scale: 1.0e9,
     kind: S,
     format: MA,
@@ -108,16 +110,25 @@ priv struct Token {
 /// (`S11 S12 ... S1N S21 ... SNN`), possibly continued across lines. The
 /// returned matrices are row-major at every frequency point.
 ///
+/// Touchstone 1.0 files normalize non-S parameters (`Y`/`Z`/`H`/`G`) by the
+/// reference impedance `R` (default 50 ohm), and 2-port files may append
+/// trailing noise rows (5 values per row, normalized `Rn/R`, starting where
+/// frequency drops to `<=` the preceding network frequency); both are
+/// converted to physical units (`Y`/`Z`/`H`/`G`) and `Network.noise`.
+///
 /// Touchstone 2.0 keyword lines are supported for N-port files:
 /// `[Version]`, `[Number of Ports]`, `[Number of Frequencies]`,
 /// `[Number of Noise Frequencies]`, `[Reference]` (one real impedance per
 /// port, or real/imaginary pairs with zero imaginary part; differing
 /// per-port values are preserved in `Network.reference_impedances`),
-/// `[Matrix Format] Full`, `[Two-Port Data Order]` (`21_12` or `12_21`,
-/// 2-port only), `[Network Data]`, `[Noise Data]` (parsed into
-/// `Network.noise`), `[Begin Information]` / `[End Information]`
-/// (skipped) and `[End]`. Declared port and frequency counts are checked
-/// against the data. `[Matrix Format] Lower/Upper` returns an error.
+/// `[Matrix Format]` (`Full`, `Lower`, or `Upper`; triangular layouts are
+/// row-wise including the diagonal and mirrored symmetrically),
+/// `[Two-Port Data Order]` (`21_12` or `12_21`, 2-port only),
+/// `[Network Data]`, `[Noise Data]` (parsed into `Network.noise`; physical
+/// `Rn` in ohms normalized by `z0`), `[Begin Information]` /
+/// `[End Information]` (skipped) and `[End]`. Touchstone 2.0 `Y`/`Z`/`H`/`G`
+/// values are stored in unnormalized physical units. Declared port and
+/// frequency counts are checked against the data.
 ///
 /// Returns `Err` with a message containing the 1-based line number for
 /// malformed input; never panics on bad data.
@@ -198,7 +209,32 @@ pub fn parse_touchstone(
       continue
     }
     seen_data = true
-    for token in split_whitespace(line) {
+    let line_tokens = split_whitespace(line)
+    // Touchstone 1.0 2-port noise parameters follow network data with no
+    // keyword header and begin on the first record whose frequency is less
+    // than or equal to the preceding network frequency.
+    if !options.is_v2 &&
+      ports == 2 &&
+      tokens.length() >= 9 &&
+      tokens.length() % 9 == 0 &&
+      line_tokens.length() != 9 {
+      match
+        (
+          parse_number(tokens[tokens.length() - 9].text),
+          parse_number(line_tokens[0]),
+        ) {
+        (Some(prev_f), Some(cand_f)) =>
+          if cand_f * options.freq_scale <= prev_f * options.freq_scale {
+            in_noise_data = true
+            for token in line_tokens {
+              noise_tokens.push({ text: token, line: line_no, })
+            }
+            continue
+          }
+        _ => ()
+      }
+    }
+    for token in line_tokens {
       tokens.push({ text: token, line: line_no, })
     }
   }
@@ -231,17 +267,15 @@ pub fn parse_s4p(text : String) -> Result[Network, String] {
 
 ///|
 /// Parse Touchstone text, inferring the port count from a Touchstone 2.0
-/// `[Number of Ports]` declaration when present, otherwise from the number
-/// of tokens on the first data line when it is a complete record
-/// (`1 + 2*N^2` tokens, e.g. 3 for 1-port, 9 for 2-port, 19 for 3-port).
-/// Prefer the explicit `parse_s1p` / `parse_s2p` / `parse_s3p` /
-/// `parse_s4p` or `parse_touchstone(text, ports)` when the file extension
-/// is known, because a first record split across lines makes inference
-/// ambiguous.
+/// `[Number of Ports]` declaration when present, otherwise from the first
+/// frequency record (its leading line with an odd token count plus any
+/// immediately following continuation lines with even token counts, totaling
+/// `1 + 2*N^2` tokens — e.g. 3 for `.s1p`, 9 for `.s2p`, 7+6+6=19 for
+/// standard `.s3p`, 9+8+8+8=33 for standard `.s4p`).
 pub fn parse_touchstone_auto(text : String) -> Result[Network, String] {
-  // Count numeric tokens on the first data line, skipping header lines.
   let lines = Array::from_iter(text.split("\n"))
-  let mut first_data_tokens = 0
+  let mut record_tokens = 0
+  let mut started_record = false
   let mut in_information = false
   for raw_line in lines {
     if raw_line.length() > MAX_LINE_LENGTH {
@@ -279,30 +313,41 @@ pub fn parse_touchstone_auto(text : String) -> Result[Network, String] {
           None => ()
         }
       }
+      if started_record {
+        break
+      }
       continue
     }
-    first_data_tokens = split_whitespace(line).length()
-    break
+    let count = split_whitespace(line).length()
+    if !started_record {
+      record_tokens = count
+      started_record = true
+      // A frequency record starts with 1 frequency + 2*k values (odd count).
+      if count % 2 == 0 {
+        break
+      }
+    } else if count % 2 == 0 {
+      // Continuation lines carry 2*k values with no leading frequency (even).
+      record_tokens += count
+    } else {
+      // Next frequency record (or trailing Touchstone 1.0 noise row) begins.
+      break
+    }
   }
-  // A complete first record has 1 + 2*N^2 tokens; infer N when the
-  // first line contains an odd count matching a perfect square of pairs.
-  if first_data_tokens >= 3 && (first_data_tokens - 1) % 2 == 0 {
-    let pair_count = (first_data_tokens - 1) / 2
+  // A complete first record has 1 + 2*N^2 tokens; infer N when pair_count is N^2.
+  if record_tokens >= 3 && (record_tokens - 1) % 2 == 0 {
+    let pair_count = (record_tokens - 1) / 2
     let mut n = 1
-    while n * n < pair_count {
+    while n <= MAX_PORTS && n * n < pair_count {
       n += 1
     }
-    if n * n == pair_count {
+    if n <= MAX_PORTS && n * n == pair_count {
       return parse_touchstone(text, n)
     }
   }
-  if first_data_tokens >= 9 {
-    parse_touchstone(text, 2)
-  } else {
-    Err(
-      "cannot infer port count: first data line has \{first_data_tokens} values, expected 3 (.s1p), 9 (.s2p), or 1+2*N^2 for an N-port record; use parse_touchstone(text, ports)",
-    )
-  }
+  Err(
+    "cannot infer port count: first data record has \{record_tokens} values, expected 3 (.s1p), 9 (.s2p), or 1+2*N^2 for an N-port record; use parse_touchstone(text, ports)",
+  )
 }
 
 ///|
@@ -353,7 +398,10 @@ fn parse_keyword_line(
         Err(message) => return Err(message)
       }
       match parse_number(rest) {
-        Some(version) if version == 2.0 => Ok(Header)
+        Some(version) if version == 2.0 => {
+          options.is_v2 = true
+          Ok(Header)
+        }
         _ =>
           Err(
             "line \{line_no}: unsupported Touchstone version '\{rest}' (only [Version] 2.0 keyword files are supported)",
@@ -763,8 +811,13 @@ fn build_network(
         "line \{freq_token.line}: number of frequency points exceeds maximum \{MAX_FREQUENCIES}",
       )
     }
+    let physical_matrix = if options.is_v2 {
+      matrix
+    } else {
+      unnormalize_v1_matrix(matrix, options.kind, options.z0)
+    }
     freqs.push(freq)
-    matrices.push(matrix)
+    matrices.push(physical_matrix)
     index += values_per_record
   }
   if options.expected_frequencies >= 0 &&
@@ -832,11 +885,22 @@ fn build_noise(
         "line \{tokens[index].line}: number of noise frequency points exceeds maximum \{MAX_NOISE_FREQUENCIES}",
       )
     }
+    if values[4] < 0.0 {
+      return Err(
+        "line \{tokens[index + 4].line}: noise resistance must be non-negative, got '\{tokens[index + 4].text}'",
+      )
+    }
+    // Touchstone 2.0 stores physical Rn in ohms; Touchstone 1.0 stores Rn/R.
+    let rn_normalized = if options.is_v2 {
+      values[4] / options.z0
+    } else {
+      values[4]
+    }
     noise.push({
       freq,
       nf_min_db: values[1],
       gamma_opt: Complex::from_polar_deg(values[2], values[3]),
-      rn_normalized: values[4],
+      rn_normalized,
     })
     index += 5
   }
@@ -847,6 +911,32 @@ fn build_noise(
     )
   }
   Ok(noise)
+}
+
+///|
+/// Un-normalize Touchstone 1.0 non-S parameter matrices to physical units
+/// (ohms / siemens): Z_file = Z/R, Y_file = Y*R, H11_file = H11/R,
+/// H22_file = H22*R, G11_file = G11*R, G22_file = G22/R.
+fn unnormalize_v1_matrix(
+  matrix : Array[Array[Complex]],
+  kind : ParamKind,
+  z0 : Double,
+) -> Array[Array[Complex]] {
+  match kind {
+    S => matrix
+    Z => matrix_scale(matrix, z0)
+    Y => matrix_scale(matrix, 1.0 / z0)
+    H =>
+      [
+        [matrix[0][0].scale(z0), matrix[0][1]],
+        [matrix[1][0], matrix[1][1].div_real(z0)],
+      ]
+    G =>
+      [
+        [matrix[0][0].div_real(z0), matrix[0][1]],
+        [matrix[1][0], matrix[1][1].scale(z0)],
+      ]
+  }
 }
 
 ///|

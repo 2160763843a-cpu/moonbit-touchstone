@@ -2,6 +2,41 @@
 
 本项目遵循语义化版本号；以下按版本记录主要变更。
 
+## v0.12.0
+
+射频公式、Touchstone 1.0/2.0 规范一致性、数值健壮性与 CLI/文档修复。
+
+- **增益圆圆心复共轭修复**：修正 `gain_circle.mbt` 中 `available_gain_circle` /
+  `power_gain_circle` 圆心漏 `.conj()` 的错误，同步更正 `docs/API.md` 公式，
+  新增复数 S 参数共轭匹配与圆上采样点 `available_gain` / 功率增益一致的验证测试。
+- **Touchstone 1.0 vs 2.0 归一化规范对齐**：
+  - Touchstone 1.0 的 `Y`/`Z`/`H`/`G` 按规范用参考阻抗 `R` 归一化存储，解析时自动还原物理单位、
+    `to_touchstone` 写出时自动逆换算归一化；Touchstone 2.0 保持物理单位（Ω/S）。
+  - Touchstone 2.0 `[Noise Data]` 第 5 列 `Rn` 按规范以物理欧姆（不归一化）解析与写出
+    （解析时除以 `z0` 归一化存入 `rn_normalized`，`to_touchstone_v2` 乘回 `z0` 写出）；
+    同步修正 `examples/measured-amplifier.s2p` 噪声电阻为合理物理欧姆值（7.5–10.5 Ω）。
+  - 新增 Touchstone 1.0 2 端口 `.s2p` 末尾噪声数据块支持（频率 `<=` 前一网络频点时自动切入，
+    保留归一化 `Rn/R`，`to_touchstone` 支持往返写出）。
+- **时域 FFT 上限与迭代实现**：新增 `MAX_FFT_SIZE = 65536`，`inverse_fft` 改为迭代基-2 实现，
+  `time_domain_response` 在整数转换与翻倍前校验上限，彻底避免窄带扫频下的 `Int32` 溢出死循环与 OOM。
+- **数值稳定性与通用矩阵路径**：
+  - `is_two_by_two` 补齐 `matrix.length() == 2` 校验，拒绝 3×2 等非方阵。
+  - `Network::renormalize` 对所有端口数 `N >= 1` 统一采用通用矩阵公式
+    `S'=(S-ΓI)(I-ΓS)^-1`（1 端口开路 `S11=1`、2 端口 `S21=0` 不再假失败）。
+  - `Network::cascade` 改为 S 域 Redheffer 星积，支持 `S21 = 0`（开路开关、单向隔离器）级联。
+  - `Complex::reciprocal` 与复数除法改用 Smith 缩放算法避免上下溢；`matrix_inverse` 奇异判据改为相对主元阈值 `1e-12 * max_entry`。
+- **指标、多端口与导出修复**：
+  - `Network::input_impedance_at` 使用端口各自的 `reference_impedances[port]`（修复非均匀 `[Reference]` 下非端口 1 算错）。
+  - `Network::group_delay_at` 改为两段相邻 `wrap_angle` 相加（避免单步 90°–180° 相移跨两步反号），`group_delays` 仅转 S 一次。
+  - `stability` 在 `mu` 分母为零时按 `1 - |S11|^2` 符号返回 `±inf`/`NaN`；`StabilityCircle` 新增 `stable_inside : Bool`。
+  - `Network::to_csv` 在端口数 ≥ 10 时采用 `s{row}_{col}_re/im` 消除列名冲突；`to_json` 保留 `reference_impedances` 与 `noise`；
+    `to_touchstone_v2` 仅在 2 端口且有噪声数据时输出 `[Number of Noise Frequencies]`，仅 2 端口 `Full` 输出 `[Two-Port Data Order]`。
+- **自动端口推断与 CLI**：`parse_touchstone_auto` 按奇/偶行续行规则正确识别标准多行 `.s3p`/`.s4p`/`.sNp`；
+  CLI 支持任意 `.sNp`（`.s5p`/`.s8p` 等）与 `.ts` 以及 `--help`，未知扩展名直接报错退出而非静默跑 demo。
+- **验证脚本、CI 与文档同步**：`tools/reference_check.py` 仅在真正调用 `skrf.Network` 时标记 `scikit-rf`（否则诚实标记 NumPy 公式与 `scikit_rf_used: false`）；
+  `docs/VALIDATION.md` 修正 `cd moonbit-touchstone`；CI 升级 `actions/checkout@v6`；清理 `parse.mbt` / `README.mbt.md` / `README.en.md` / `docs/API.md` 全部滞后描述。
+  版本号 `0.12.0`（共 91 个测试全部通过）。
+
 ## v0.11.0
 
 规范边角与独立验证证据。

@@ -18,14 +18,16 @@ MoonBit 生态此前没有现成的 Touchstone 解析与分析库，本项目填
   `# 单位 参数 格式 R 阻抗`（Hz/kHz/MHz/GHz，S/Y/Z/H/G，RI/MA/DB），
   `!` 注释，跨行续行，频率统一换算为 Hz。1 端口读 `S11`；2 端口按规范的
   `11 21 12 22` 顺序读入；3 端口及以上按 N×N 矩阵行主序跨行续写读入，
-  提供 `parse_s3p` / `parse_s4p` 便捷入口和任意 N 的 `parse_touchstone(text, ports)`。
-  2.0 关键字行支持 `[Version]`、`[Number of Ports]`、`[Number of Frequencies]`、
-  `[Reference]`（覆盖选项行 `R` 值，支持每端口不同实参考阻抗并保存到
+  提供 `parse_s3p` / `parse_s4p`、`parse_touchstone(text, ports)` 与支持多行标准
+  `.s3p`/`.s4p` 的 `parse_touchstone_auto`。Touchstone 1.0 的 `Y`/`Z`/`H`/`G`
+  按 `R` 自动去归一化还原物理单位，且支持 2 端口 v1.0 末尾噪声行（频率不再递增时
+  自动切入，归一化 `Rn/R`）；Touchstone 2.0 的 `Y`/`Z`/`H`/`G` 与 `[Noise Data]`
+  的 `Rn`（Ω）均按规范以物理单位处理。2.0 关键字行支持 `[Version]`、`[Number of Ports]`、
+  `[Number of Frequencies]`、`[Reference]`（覆盖选项行 `R` 值，支持每端口不同实参考阻抗并保存到
   `Network.reference_impedances`，v2 写出保留）、`[Matrix Format]`
   （`Full` / `Lower` / `Upper`；三角格式按行含对角线并对称补全）、
   `[Two-Port Data Order]`（`21_12` / `12_21`，2 端口专用）、`[Network Data]`、
-  `[Noise Data]`（解析为噪声参数）、信息段跳过、`[End]`，声明的端口数与频点数
-  会与数据核对。解析错误返回带行号的 `Err`，不 panic。
+  `[Noise Data]`、信息段跳过、`[End]`，声明的端口数与频点数会与数据核对。解析错误返回带行号的 `Err`，不 panic。
 - **复数类型** `Complex`：四则运算运算符重载、模、相角、极坐标构造。
 - **数据模型** `Network { ports, z0, kind, freqs, matrices, noise, reference_impedances }`，
   按频点取矩阵/单个参数。
@@ -59,19 +61,21 @@ MoonBit 生态此前没有现成的 Touchstone 解析与分析库，本项目填
   以及 `available_gain` / `Network::available_gain_at / available_gain_db_at`。
 - **稳定性圆**：`input_stability_circle` / `output_stability_circle` /
   `stability_circles` 与 `Network::stability_circles_at(index)` 返回输入/输出
-  稳定性圆的圆心和半径。
+  稳定性圆的圆心、半径与 `stable_inside`（稳定区在圆内或圆外）。
 - **增益圆**：`available_gain_circle` / `power_gain_circle` 及
   `Network::available_gain_circle_at / power_gain_circle_at(index, target_gain_db)`
   按目标增益（dB）返回圆心与半径，`GainCircle` 带 `center`/`radius`。
 - **时域响应**：`Network::time_domain_response(row~, col~, freq_step_hz?)`
-  将 S 参数重采样到均匀频点、负频共轭补全后做 IFFT，返回
+  将 S 参数重采样到均匀频点、负频共轭补全后做迭代基-2 IFFT，返回
   `TimeDomainResponse { dt, times, impulse, step }`，
   `TimeDomainResponse::to_csv()` 导出 `time_s,impulse,step` 序列。
-- **健壮性**：公开矩阵函数对 ragged/空矩阵返回明确错误而不崩溃；
-  `group_delay` 在 S21 = 0 时有明确的未定义错误；解析输入有明确上限：
-  端口数 ≤ 32、频点数/噪声点数 ≤ 1,000,000、单行长度 ≤ 65,536 字符，
-  超限返回明确错误。
-- **导出**：CSV 字符串、JSON 字符串、人类可读 summary 报告、
+- **健壮性**：公开矩阵函数对非方阵/ragged/空矩阵返回明确错误而不崩溃；
+  `Complex::reciprocal` 与复数除法采用 Smith 缩放防上下溢，`matrix_inverse`
+  采用相对奇异阈值；`group_delay` 分段解缠绕且在 S21 = 0 时返回明确错误；
+  输入与计算均有明确上限：端口数 ≤ 32、频点数/噪声点数 ≤ 1,000,000、
+  单行长度 ≤ 65,536 字符、FFT 长度 ≤ 65,536（`MAX_FFT_SIZE`），超限返回明确错误。
+- **导出**：CSV 字符串（≥10 端口列名下划线消歧）、JSON 字符串（保留每端口
+  `reference_impedances` 与 `noise`）、人类可读 summary 报告、
   Smith 圆图轨迹 CSV（gamma 轨迹 + 输入阻抗 + 归一化阻抗）、时域 CSV。
 
 ## 快速开始
@@ -148,11 +152,11 @@ moon run cmd/main -- examples/measured-amplifier.s2p
 moon run cmd/main -- examples/measured-antenna.s1p
 ```
 
-也可以直接用库 API 验证新功能（混合模式 S 与 Touchstone 2.0 写出）：
+也可以直接用库 API 验证混合模式 S 与 Touchstone 2.0 写出往返：
 
 ```mbt check
 ///|
-test "v0.6 demo: mixed-mode S and Touchstone 2.0 round trip" {
+test "mixed-mode S and Touchstone 2.0 round trip" {
   let c = @moonbit-touchstone.Complex::new
   let z = c(0.0, 0.0)
   let o = c(1.0, 0.0)
@@ -174,7 +178,7 @@ test "v0.6 demo: mixed-mode S and Touchstone 2.0 round trip" {
     #|[Network Data]
     #|1.0  0.1 0  0.8 0  0.8 0  0.1 0
     #|[Noise Data]
-    #|1.0  1.5 0.3 45 0.2
+    #|1.0  1.5 0.3 45 10.0
     #|[End]
   let network = match @moonbit-touchstone.parse_s2p(text) {
     Ok(n) => n
@@ -187,6 +191,7 @@ test "v0.6 demo: mixed-mode S and Touchstone 2.0 round trip" {
     Err(message) => fail(message)
   }
   assert_eq(back.noise.length(), 1)
+  assert_true((back.noise[0].rn_normalized - 0.2).abs() < 1.0e-12)
 }
 ```
 
@@ -236,16 +241,17 @@ Windows 三平台跑 `moon check --deny-warn`、格式检查与全目标测试�
 
 ## 独立数值验证
 
-`tools/reference_check.py` 用 NumPy 手算标准公式（环境未安装 scikit-rf 时按
-约定回退；脚本记录实际引擎），对同一组 1 GHz 复数 2 端口网络生成 S→Z、
-S→Y、级联和 50→75 Ω 重归一化参考值到 `evidence/reference.json`；
-MoonBit 测试在 **1e-9** 绝对容差内逐元素断言一致。方法与复现命令见
-[docs/VALIDATION.md](docs/VALIDATION.md)。当前共 **78** 个测试通过。
+`tools/reference_check.py` 在安装了 `scikit-rf` 时调用 `skrf.Network` 计算，
+未安装时回退到 NumPy 手算标准公式并如实记录实际引擎（`scikit_rf_used`），
+对同一组 1 GHz 复数 2 端口网络生成 S→Z、S→Y、级联和 50→75 Ω 重归一化参考值到
+`evidence/reference.json`；MoonBit 测试在 **1e-9** 绝对容差内逐元素断言一致。
+方法与复现命令见 [docs/VALIDATION.md](docs/VALIDATION.md)。当前共 **91** 个测试通过。
 
 ## 路线图
 
-- Touchstone 2.0 `[Matrix Format] Lower/Upper`
 - 幅相曲线 SVG 绘图导出
+- Touchstone 2.0 `[Mixed-Mode Order]` 与可配置 4 端口差分端口配对
+- 幅相解缠绕插值与时域加窗/DC 外推选项
 
 ## 许可证
 
