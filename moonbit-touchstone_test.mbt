@@ -2212,3 +2212,343 @@ test "group delay returns a defined error when S21 is zero" {
   assert_true(mixed.group_delay_at(0) is Err(_))
   assert_true(mixed.group_delay_at(1) is Err(_))
 }
+
+///|
+fn three_port_splitter_text() -> String {
+  (
+    #|! Ideal 3-port equal power divider with known S matrix.
+    #|# GHz S RI R 50
+    #|1.0  0 0  0.7071067811865476 0  0.7071067811865476 0  0.7071067811865476 0
+    #|     0 0  0 0  0.7071067811865476 0  0 0  0 0
+  )
+}
+
+///|
+fn four_port_coupler_text() -> String {
+  (
+    #|! Ideal 4-port 90-degree directional coupler with complex entries.
+    #|# GHz S RI R 50
+    #|1.0  0 0  0 0  0 0.7071067811865476  0.7071067811865476 0
+    #|     0 0  0 0  0.7071067811865476 0  0 0.7071067811865476
+    #|     0 0.7071067811865476  0.7071067811865476 0  0 0  0 0
+    #|     0.7071067811865476 0  0 0.7071067811865476  0 0  0 0
+  )
+}
+
+///|
+fn assert_coupler_matrix(
+  network : @moonbit-touchstone.Network,
+  tolerance : Double,
+) -> Unit raise {
+  let a = 0.7071067811865476
+  let ja = c(0.0, a)
+  let a0 = c(a, 0.0)
+  let z = c(0.0, 0.0)
+  let expected = [
+    [z, z, ja, a0],
+    [z, z, a0, ja],
+    [ja, a0, z, z],
+    [a0, ja, z, z],
+  ]
+  for row in 0..<4 {
+    for col in 0..<4 {
+      assert_complex_close(
+        network.param_at(0, row, col).unwrap(),
+        expected[row][col],
+        tolerance,
+      )
+    }
+  }
+}
+
+///|
+test "Touchstone 1.0 N-port parsing: 3-port splitter and 5-port diagonal" {
+  let splitter = unwrap_network(
+    @moonbit-touchstone.parse_s3p(three_port_splitter_text()),
+  )
+  assert_eq(splitter.ports, 3)
+  assert_eq(splitter.kind, @moonbit-touchstone.ParamKind::S)
+  assert_eq(splitter.z0, 50.0)
+  assert_eq(splitter.point_count(), 1)
+  assert_eq(splitter.reference_impedances.length(), 3)
+  let a = 0.7071067811865476
+  let expected = [
+    [c(0.0, 0.0), c(a, 0.0), c(a, 0.0)],
+    [c(a, 0.0), c(0.0, 0.0), c(0.0, 0.0)],
+    [c(a, 0.0), c(0.0, 0.0), c(0.0, 0.0)],
+  ]
+  for row in 0..<3 {
+    for col in 0..<3 {
+      assert_complex_close(
+        splitter.param_at(0, row, col).unwrap(),
+        expected[row][col],
+        1.0e-12,
+      )
+    }
+  }
+  // Same matrix through generic parse_touchstone and one-line auto inference.
+  let generic = unwrap_network(
+    @moonbit-touchstone.parse_touchstone(three_port_splitter_text(), 3),
+  )
+  assert_eq(generic.ports, 3)
+  let sb = StringBuilder()
+  sb.write_string("# GHz S RI R 50\n1.0")
+  for row in 0..<5 {
+    for col in 0..<5 {
+      if row == col {
+        sb.write_string(" 1 0")
+      } else {
+        sb.write_string(" 0 0")
+      }
+    }
+  }
+  sb.write_string("\n")
+  let five_text = sb.to_string()
+  let five = unwrap_network(@moonbit-touchstone.parse_touchstone(five_text, 5))
+  assert_eq(five.ports, 5)
+  assert_eq(five.point_count(), 1)
+  for i in 0..<5 {
+    for j in 0..<5 {
+      let expected_value = if i == j { c(1.0, 0.0) } else { c(0.0, 0.0) }
+      assert_complex_close(
+        five.param_at(0, i, j).unwrap(),
+        expected_value,
+        1.0e-12,
+      )
+    }
+  }
+  // 5-port v2 text round-trips too.
+  let five_v2 = five.to_touchstone_v2()
+  let five_back = unwrap_network(
+    @moonbit-touchstone.parse_touchstone(five_v2, 5),
+  )
+  assert_eq(five_back.ports, 5)
+  assert_complex_close(
+    five_back.param_at(0, 4, 4).unwrap(),
+    c(1.0, 0.0),
+    1.0e-12,
+  )
+  assert_complex_close(
+    five_back.param_at(0, 0, 4).unwrap(),
+    c(0.0, 0.0),
+    1.0e-12,
+  )
+  // One-line 3-port record infers 3 ports via parse_touchstone_auto.
+  let one_line = "# GHz S RI R 50\n1.0  0 0  0.7071067811865476 0  0.7071067811865476 0  0.7071067811865476 0  0 0  0 0  0.7071067811865476 0  0 0  0 0\n"
+  let auto = unwrap_network(@moonbit-touchstone.parse_touchstone_auto(one_line))
+  assert_eq(auto.ports, 3)
+}
+
+///|
+test "Touchstone 1.0/2.0 N-port 4-port coupler round trips" {
+  let coupler = unwrap_network(
+    @moonbit-touchstone.parse_s4p(four_port_coupler_text()),
+  )
+  assert_eq(coupler.ports, 4)
+  assert_eq(coupler.reference_impedances.length(), 4)
+  assert_coupler_matrix(coupler, 1.0e-12)
+  // v1 write round-trip preserves row-major element values.
+  let v1_back = unwrap_network(
+    @moonbit-touchstone.parse_s4p(coupler.to_touchstone()),
+  )
+  assert_eq(v1_back.ports, 4)
+  assert_coupler_matrix(v1_back, 1.0e-12)
+  // Touchstone 2.0 N-port writer emits keyword header and round-trips.
+  let v2 = coupler.to_touchstone_v2()
+  assert_true(v2.contains("[Number of Ports] 4\n"))
+  assert_true(v2.contains("[Number of Frequencies] 1\n"))
+  assert_true(v2.contains("[Reference] 50 50 50 50\n"))
+  assert_true(v2.contains("[Network Data]\n"))
+  assert_true(!v2.contains("[Two-Port Data Order]"))
+  let v2_back = unwrap_network(@moonbit-touchstone.parse_s4p(v2))
+  assert_eq(v2_back.ports, 4)
+  assert_coupler_matrix(v2_back, 1.0e-12)
+  // Hand-written Touchstone 2.0 3-port header parses [Network Data].
+  let v2_three =
+    #|[Version] 2.0
+    #|# GHz S RI R 50
+    #|[Number of Ports] 3
+    #|[Number of Frequencies] 1
+    #|[Reference] 50 50 50
+    #|[Matrix Format] Full
+    #|[Network Data]
+    #|1.0  0 0  0.7071067811865476 0  0.7071067811865476 0  0.7071067811865476 0
+    #|     0 0  0 0  0.7071067811865476 0  0 0  0 0
+    #|[End]
+  let three_v2 = unwrap_network(@moonbit-touchstone.parse_s3p(v2_three))
+  assert_eq(three_v2.ports, 3)
+  assert_eq(three_v2.point_count(), 1)
+  assert_complex_close(
+    three_v2.param_at(0, 1, 0).unwrap(),
+    c(0.7071067811865476, 0.0),
+    1.0e-12,
+  )
+}
+
+///|
+test "N-port port selection returns hand-checked principal subnetwork" {
+  let coupler = unwrap_network(
+    @moonbit-touchstone.parse_s4p(four_port_coupler_text()),
+  )
+  let a = 0.7071067811865476
+  let a0 = c(a, 0.0)
+  let ja = c(0.0, a)
+  let z = c(0.0, 0.0)
+  // Select ports [3, 1, 4] (0-based [2, 0, 3]) in that order.
+  let sub = match coupler.select_ports([2, 0, 3]) {
+    Ok(v) => v
+    Err(message) => fail(message)
+  }
+  assert_eq(sub.ports, 3)
+  assert_eq(sub.kind, @moonbit-touchstone.ParamKind::S)
+  assert_eq(sub.z0, 50.0)
+  assert_eq(sub.reference_impedances.length(), 3)
+  let expected = [[z, ja, z], [ja, z, a0], [z, a0, z]]
+  for row in 0..<3 {
+    for col in 0..<3 {
+      assert_complex_close(
+        sub.param_at(0, row, col).unwrap(),
+        expected[row][col],
+        1.0e-12,
+      )
+    }
+  }
+  // Select ports [1, 2] of the 3-port splitter: [[0, a], [a, 0]].
+  let splitter = unwrap_network(
+    @moonbit-touchstone.parse_s3p(three_port_splitter_text()),
+  )
+  let sub2 = match splitter.select_ports([0, 1]) {
+    Ok(v) => v
+    Err(message) => fail(message)
+  }
+  assert_eq(sub2.ports, 2)
+  let expected2 = [[z, a0], [a0, z]]
+  for row in 0..<2 {
+    for col in 0..<2 {
+      assert_complex_close(
+        sub2.param_at(0, row, col).unwrap(),
+        expected2[row][col],
+        1.0e-12,
+      )
+    }
+  }
+  let empty : Array[Int32] = []
+  assert_true(splitter.select_ports(empty) is Err(_))
+  assert_true(splitter.select_ports([0, 0]) is Err(_))
+  assert_true(splitter.select_ports([0, 3]) is Err(_))
+  assert_true(splitter.select_ports([-1]) is Err(_))
+}
+
+///|
+test "N-port renormalization, reciprocity and passivity checks" {
+  let splitter = unwrap_network(
+    @moonbit-touchstone.parse_s3p(three_port_splitter_text()),
+  )
+  let coupler = unwrap_network(
+    @moonbit-touchstone.parse_s4p(four_port_coupler_text()),
+  )
+  match splitter.is_reciprocal() {
+    Ok(v) => assert_true(v)
+    Err(message) => fail(message)
+  }
+  match splitter.is_passive() {
+    Ok(v) => assert_true(v)
+    Err(message) => fail(message)
+  }
+  match coupler.is_reciprocal() {
+    Ok(v) => assert_true(v)
+    Err(message) => fail(message)
+  }
+  match coupler.is_passive() {
+    Ok(v) => assert_true(v)
+    Err(message) => fail(message)
+  }
+  // Nonreciprocal passive 3-port: only S21 = 0.5.
+  let nonreciprocal = unwrap_network(
+    @moonbit-touchstone.parse_s3p(
+      "# GHz S RI R 50\n1.0  0 0  0.5 0  0 0  0 0  0 0  0 0  0 0  0 0  0 0\n",
+    ),
+  )
+  match nonreciprocal.is_reciprocal() {
+    Ok(v) => assert_true(!v)
+    Err(message) => fail(message)
+  }
+  match nonreciprocal.is_passive() {
+    Ok(v) => assert_true(v)
+    Err(message) => fail(message)
+  }
+  // Diagonal S11 = 1.2 is reciprocal but not passive.
+  let active = unwrap_network(
+    @moonbit-touchstone.parse_s3p(
+      "# GHz S RI R 50\n1.0  1.2 0  0 0  0 0  0 0  0 0  0 0  0 0  0 0  0 0\n",
+    ),
+  )
+  match active.is_reciprocal() {
+    Ok(v) => assert_true(v)
+    Err(message) => fail(message)
+  }
+  match active.is_passive() {
+    Ok(v) => assert_true(!v)
+    Err(message) => fail(message)
+  }
+  // N-port renormalization matrix formula: a 3-port matched network (S=0)
+  // at 50 ohm becomes -0.2 * I at 75 ohm, and returns to zero at 50 ohm.
+  let matched = unwrap_network(
+    @moonbit-touchstone.parse_s3p(
+      "# GHz S RI R 50\n1.0  0 0  0 0  0 0  0 0  0 0  0 0  0 0  0 0  0 0\n",
+    ),
+  )
+  let renorm = match matched.renormalize(75.0) {
+    Ok(v) => v
+    Err(message) => fail(message)
+  }
+  assert_eq(renorm.z0, 75.0)
+  assert_eq(renorm.reference_impedances.length(), 3)
+  for i in 0..<3 {
+    for j in 0..<3 {
+      let expected_value = if i == j { c(-0.2, 0.0) } else { c(0.0, 0.0) }
+      assert_complex_close(
+        renorm.param_at(0, i, j).unwrap(),
+        expected_value,
+        1.0e-12,
+      )
+    }
+  }
+  let back_to_50 = match renorm.renormalize(50.0) {
+    Ok(v) => v
+    Err(message) => fail(message)
+  }
+  for i in 0..<3 {
+    for j in 0..<3 {
+      assert_complex_close(
+        back_to_50.param_at(0, i, j).unwrap(),
+        c(0.0, 0.0),
+        1.0e-12,
+      )
+    }
+  }
+  // 4-port coupler renormalization round-trip.
+  let coupler_75 = match coupler.renormalize(75.0) {
+    Ok(v) => v
+    Err(message) => fail(message)
+  }
+  assert_eq(coupler_75.z0, 75.0)
+  let coupler_back = match coupler_75.renormalize(50.0) {
+    Ok(v) => v
+    Err(message) => fail(message)
+  }
+  assert_coupler_matrix(coupler_back, 1.0e-9)
+  // Matrix-level checks and shape errors.
+  let s = splitter.matrix_at(0).unwrap()
+  match @moonbit-touchstone.is_reciprocal(s) {
+    Ok(v) => assert_true(v)
+    Err(message) => fail(message)
+  }
+  match @moonbit-touchstone.is_passive(s) {
+    Ok(v) => assert_true(v)
+    Err(message) => fail(message)
+  }
+  let ragged = [[c(0.1, 0.0), c(0.2, 0.0)], [c(0.2, 0.0)]]
+  assert_true(@moonbit-touchstone.is_reciprocal(ragged) is Err(_))
+  assert_true(@moonbit-touchstone.is_passive(ragged) is Err(_))
+}

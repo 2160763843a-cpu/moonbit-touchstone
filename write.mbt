@@ -35,10 +35,9 @@ pub fn FreqUnit::scale(self : FreqUnit) -> Double {
 ///|
 /// Serialize the network back to Touchstone 1.0 text: an option line
 /// (`# <unit> <kind> <format> R <z0>`) followed by one data record per
-/// frequency point. For 2-port networks the value order is
-/// `11 21 12 22`, as the specification requires, so the output can be
-/// read back by `parse_s1p` / `parse_s2p` (round-trip safe within
-/// double-precision formatting).
+/// frequency point. 1-port files write `S11`; 2-port networks use the
+/// special order `11 21 12 22` required by the specification; 3+ port
+/// networks write the N*N matrix row-major, matching the parser.
 ///
 /// In `DB` format a zero magnitude is written as `-300` dB (the true
 /// value is negative infinity, which Touchstone cannot represent);
@@ -55,12 +54,8 @@ pub fn Network::to_touchstone(
   let scale = unit.scale()
   for i, matrix in self.matrices {
     builder.write_string(format_number(self.freqs[i] / scale))
-    // File order: 1-port [11]; 2-port [11, 21, 12, 22].
-    let order : Array[(Int32, Int32)] = if self.ports == 1 {
-      [(0, 0)]
-    } else {
-      [(0, 0), (1, 0), (0, 1), (1, 1)]
-    }
+    // File order: 1-port [11]; 2-port [11, 21, 12, 22]; 3+ ports row-major.
+    let order = touchstone_data_order(self.ports)
     for (row, col) in order {
       let (a, b) = complex_to_pair(matrix[row][col], format)
       builder.write_string("  \{format_number(a)} \{format_number(b)}")
@@ -68,6 +63,28 @@ pub fn Network::to_touchstone(
     builder.write_string("\n")
   }
   builder.to_string()
+}
+
+///|
+/// Row/column pairs in Touchstone file order: 1-port `11`, 2-port
+/// `11 21 12 22` (the historical special order), 3+ ports row-major.
+fn touchstone_data_order(ports : Int32) -> Array[(Int32, Int32)] {
+  let order : Array[(Int32, Int32)] = []
+  if ports == 1 {
+    order.push((0, 0))
+  } else if ports == 2 {
+    order.push((0, 0))
+    order.push((1, 0))
+    order.push((0, 1))
+    order.push((1, 1))
+  } else {
+    for row in 0..<ports {
+      for col in 0..<ports {
+        order.push((row, col))
+      }
+    }
+  }
+  order
 }
 
 ///|

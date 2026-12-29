@@ -1,30 +1,35 @@
 # moonbit-touchstone
 
-纯 MoonBit 实现的 Touchstone S 参数库：解析 `.s1p` / `.s2p` 网络参数文件，
+纯 MoonBit 实现的 Touchstone S 参数库：解析 `.s1p` / `.s2p` / `.s3p` / `.s4p`（及任意 N 端口）网络参数文件，
 做 S/Y/Z/ABCD 参数转换、网络级联、参考阻抗重归一化，并计算回波损耗、
 插入损耗、VSWR、群时延等射频指标，导出 CSV / JSON / 文本报告。
 
 Touchstone 是射频与微波领域交换网络参数的事实标准格式，矢量网络分析仪
-（VNA）、电磁仿真软件和器件厂商的模型文件几乎都提供 `.s1p`/`.s2p` 数据。
+（VNA）、电磁仿真软件和器件厂商的模型文件几乎都提供 `.s1p`/`.s2p`/`.s3p`/`.s4p` 等数据。
 MoonBit 生态此前没有现成的 Touchstone 解析与分析库，本项目填补这一空白：
 零第三方依赖，只用 MoonBit 标准库，可编译到 Wasm / JS / Native，
 适合在浏览器端做 S 参数可视化、或在工具链中做自动化验收。
 
 ## 功能
 
-- **解析** Touchstone 1.0 与 2.0（1/2 端口）：选项行
+- **解析** Touchstone 1.0 与 2.0（1 端口、2 端口及任意 N 端口）：选项行
   `# 单位 参数 格式 R 阻抗`（Hz/kHz/MHz/GHz，S/Y/Z/H/G，RI/MA/DB），
-  `!` 注释，跨行续行，频率统一换算为 Hz；2 端口按规范的
-  `11 21 12 22` 顺序读入。2.0 关键字行支持 `[Version]`、
-  `[Number of Ports]`、`[Number of Frequencies]`、`[Reference]`
-  （覆盖选项行 `R` 值，支持每端口不同实参考阻抗并保存到
+  `!` 注释，跨行续行，频率统一换算为 Hz。1 端口读 `S11`；2 端口按规范的
+  `11 21 12 22` 顺序读入；3 端口及以上按 N×N 矩阵行主序跨行续写读入，
+  提供 `parse_s3p` / `parse_s4p` 便捷入口和任意 N 的 `parse_touchstone(text, ports)`。
+  2.0 关键字行支持 `[Version]`、`[Number of Ports]`、`[Number of Frequencies]`、
+  `[Reference]`（覆盖选项行 `R` 值，支持每端口不同实参考阻抗并保存到
   `Network.reference_impedances`，v2 写出保留）、`[Matrix Format] Full`、
-  `[Two-Port Data Order]`（`21_12` / `12_21`）、`[Network Data]`、
+  `[Two-Port Data Order]`（`21_12` / `12_21`，2 端口专用）、`[Network Data]`、
   `[Noise Data]`（解析为噪声参数）、信息段跳过、`[End]`，声明的端口数与频点数
   会与数据核对。解析错误返回带行号的 `Err`，不 panic。
 - **复数类型** `Complex`：四则运算运算符重载、模、相角、极坐标构造。
 - **数据模型** `Network { ports, z0, kind, freqs, matrices, noise, reference_impedances }`，
   按频点取矩阵/单个参数。
+- **N 端口通用操作**：`select_ports` 选任意端口子集（其余端口接参考阻抗
+  端接，返回主顺序子矩阵子网络）；N 端口 `renormalize` 采用矩阵公式
+  `S'=(S-ΓI)(I-ΓS)^-1`；`is_reciprocal` / `is_passive` 对任意 N 端口做
+  互易性与无源性检查（`I - SᴴS >= 0`）。
 - **参数转换**：S↔Z、S↔Y（含矩阵求逆，奇异矩阵返回错误）、
   2 端口 S↔H/G（混合参数/逆混合参数）、2 端口 S↔ABCD、
   两个 2 端口网络级联、参考阻抗重归一化。
@@ -35,7 +40,7 @@ MoonBit 生态此前没有现成的 Touchstone 解析与分析库，本项目填
   可选 RI/MA/DB 格式与频率单位，与解析器往返一致；
   `Network::to_touchstone_v2` 写出 Touchstone 2.0 关键字头、`[Network Data]`、
   `[Reference]`（保留每端口参考阻抗）、`[Noise Data]` 与 `[End]`，
-  数据与噪声参数可被解析器读回。
+  支持 N 端口（`[Number of Ports] > 2`）数据往返，数据与噪声参数可被解析器读回。
 - **插值**：`interpolate_at` / `resample` 复数域线性插值，
   对齐不同扫频数据；越界报错不外推。
 - **组合与去嵌入**：级联之外，`deembed_left` / `deembed_right`
@@ -184,13 +189,14 @@ test "v0.6 demo: mixed-mode S and Touchstone 2.0 round trip" {
 
 | 类别 | 接口 |
 | --- | --- |
-| 解析 | `parse_s1p(text)`、`parse_s2p(text)`、`parse_touchstone(text, ports)`、`parse_touchstone_auto(text)`，均返回 `Result[Network, String]` |
+| 解析 | `parse_s1p(text)`、`parse_s2p(text)`、`parse_s3p(text)`、`parse_s4p(text)`、`parse_touchstone(text, ports)`（任意 N）、`parse_touchstone_auto(text)`，均返回 `Result[Network, String]` |
 | 数据 | `Network::point_count / freq_at / matrix_at / param_at / freq_min / freq_max` |
 | 转换 | `Network::to_s / to_y / to_z / to_h / to_g / to_kind`、`convert_matrix`、`s_to_abcd`、`abcd_to_s`、`s_to_h / h_to_s / s_to_g / g_to_s` |
 | 混合模式 | `s_to_mixed_mode`、`mixed_mode_to_s`、`MixedModeS { sdd, sdc, scd, scc }`、`Network::mixed_mode_at(index)` |
 | 写出 | `Network::to_touchstone(format~, unit~)`、`Network::to_touchstone_v2(format~, unit~)`、`FreqUnit` |
 | 插值 | `Network::interpolate_at / param_interpolated_at / resample` |
-| 组合 | `Network::cascade(other)`、`Network::renormalize(new_z0)`、`Network::deembed_left / deembed_right(fixture)`、`Network::reduce_to_one_port(port~)` |
+| 组合 | `Network::cascade(other)`、`Network::renormalize(new_z0)`、`Network::deembed_left / deembed_right(fixture)`、`Network::reduce_to_one_port(port~)`、`Network::select_ports(ports)` |
+| N 端口 | `Network::select_ports(ports)`、N 端口 `renormalize`、`is_reciprocal`、`is_passive`、`Network::is_reciprocal / is_passive` |
 | 指标 | `return_loss_db`、`insertion_loss_db`、`vswr`、`Network::return_loss_at / insertion_loss_at / vswr_at / group_delay_at / group_delays`、`stability`、`Network::stability_at`、`input_impedance`、`reflection_coefficient`、`Network::input_impedance_at`、`Network::check_band`、`BandCheck`、`BandMetric` |
 | 噪声/增益 | `NoiseParams::noise_factor / noise_figure_db`、`Network::noise_params_at / noise_factor / noise_figure_db`、`available_gain`、`Network::available_gain_at / available_gain_db_at` |
 | 稳定性圆 | `input_stability_circle`、`output_stability_circle`、`stability_circles`、`StabilityCircle`、`StabilityCircles`、`Network::stability_circles_at` |
@@ -218,16 +224,15 @@ moon test --deny-warn
 去嵌入、稳定性因子、阻抗已知值、Touchstone 2.0 关键字行与噪声参数、
 H/G 混合参数、端口约简与频带内指标检查、混合模式 S（Sdd/Sdc/Scd/Scc）
 与 Touchstone 2.0 写出往返、噪声系数与可用增益、稳定性圆、增益圆、每端口参考阻抗、
-时域冲激/阶跃响应，以及 ragged 矩阵与 S21=0 群时延的健壮性测试。
+时域冲激/阶跃响应、N 端口（3/4/5 端口 .s3p/.s4p 解析、v2 往返、端口子网络约简、
+N 端口重归一化、互易性与无源性），以及 ragged 矩阵与 S21=0 群时延的健壮性测试。
 GitHub Actions 在 Ubuntu / macOS /
 Windows 三平台跑 `moon check --deny-warn`、格式检查与全目标测试。
 
 ## 路线图
 
 - Touchstone 2.0 `[Matrix Format] Lower/Upper`
-- N 端口（`.s3p` 及以上）解析与转换
 - 幅相曲线 SVG 绘图导出
-- 发布到 mooncakes.io
 
 ## 许可证
 

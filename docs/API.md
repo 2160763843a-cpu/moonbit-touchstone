@@ -27,17 +27,21 @@
 
 ## 解析（parse.mbt）
 
-- `parse_s1p(text)` / `parse_s2p(text)`：按端口数解析 Touchstone 文本。
-- `parse_touchstone(text, ports)`：通用入口，`ports` 为 1 或 2。
+- `parse_s1p(text)` / `parse_s2p(text)` / `parse_s3p(text)` / `parse_s4p(text)`：按端口数解析 Touchstone 文本。
+- `parse_touchstone(text, ports)`：通用入口，支持任意 `ports >= 1`。
 - `parse_touchstone_auto(text)`：优先按 Touchstone 2.0 的
-  `[Number of Ports]` 推断端口数，否则按首行数据个数推断。
+  `[Number of Ports]` 推断端口数，否则按首行完整记录的 token 数
+  `1+2*N^2` 推断（3→1 端口、9→2 端口、19→3 端口、33→4 端口等）。
 
 支持选项行 `# 单位 参数 格式 R 阻抗`（缺省 GHz/S/MA/50Ω，大小写不敏感；参数支持 S/Y/Z/H/G，H/G 仅限 2 端口）、
-`!` 注释、跨行续行、Fortran `D` 指数；2 端口按规范 `11 21 12 22` 顺序读入。
+`!` 注释、跨行续行、Fortran `D` 指数。数据排布：1 端口读 `S11`；
+2 端口按规范特殊顺序 `11 21 12 22` 读入；3 端口及以上按 N×N 矩阵
+行主序 `S11 S12 ... S1N S21 ... SNN` 跨行续写读入。
 
-Touchstone 2.0 关键字行（1/2 端口）：`[Version]`、`[Number of Ports]`、
+Touchstone 2.0 关键字行（支持 N 端口，含 `[Number of Ports] > 2` 的 `[Network Data]`）：
+`[Version]`、`[Number of Ports]`、
 `[Number of Frequencies]`、`[Number of Noise Frequencies]`、`[Reference]`
-（每端口一个实数阻抗，或虚部为 0 的实部/虚部对，非零虚部报错；各端口可取不同的正实数，保存到 `Network.reference_impedances`，`z0` 取端口 1 的值，覆盖选项行的 `R` 值）、`[Matrix Format] Full`、`[Two-Port Data Order]`（`21_12` / `12_21`）、
+（每端口一个实数阻抗，或虚部为 0 的实部/虚部对，非零虚部报错；各端口可取不同的正实数，保存到 `Network.reference_impedances`，`z0` 取端口 1 的值，覆盖选项行的 `R` 值）、`[Matrix Format] Full`、`[Two-Port Data Order]`（`21_12` / `12_21`，仅 2 端口）、
 `[Network Data]`、`[Noise Data]`（解析为 `Network.noise`：频率、最小噪声系数 dB、最优源反射系数、归一化等效噪声电阻）、`[Begin Information]` /
 `[End Information]`（跳过）、`[End]`。声明的端口数与频点数会与实际数据核对，
 不一致返回带行号的错误；`[Matrix Format] Lower/Upper` 暂不支持，返回明确错误。
@@ -52,9 +56,10 @@ Touchstone 2.0 关键字行（1/2 端口）：`[Version]`、`[Number of Ports]`�
   `[Number of Frequencies]`、`[Number of Noise Frequencies]`、`[Reference]`
   （每端口参考阻抗，保留 `Network.reference_impedances` 中的每端口值）、
   `[Matrix Format] Full`、2 端口的 `[Two-Port Data Order] 21_12`、
-  `[Network Data]`、2 端口按 `11 21 12 22` 顺序的数据、可选的 `[Noise Data]`
-  （频率、NFmin dB、|Γopt|、∠Γopt 度、归一化 Rn）和 `[End]`；
-  可被 `parse_s1p` / `parse_s2p` 读回，包括噪声参数和每端口参考阻抗。
+  `[Network Data]`、数据记录（2 端口 `11 21 12 22` 顺序，3+ 端口行主序）、
+  可选的 `[Noise Data]`（频率、NFmin dB、|Γopt|、∠Γopt 度、归一化 Rn）和 `[End]`；
+  支持 N 端口（`[Number of Ports] > 2`）数据往返，可被 `parse_s1p` / `parse_s2p` /
+  `parse_s3p` / `parse_s4p` / `parse_touchstone(text, ports)` 读回，包括噪声参数和每端口参考阻抗。
 
 ## 数据访问（network.mbt）
 
@@ -78,8 +83,23 @@ Touchstone 2.0 关键字行（1/2 端口）：`[Version]`、`[Number of Ports]`�
 - `Network::cascade(other)`：两 2 端口级联（信号先过 `self`）；
   频点须一致，参考阻抗不同时自动重归一化。
 - `Network::renormalize(new_z0)`：换参考阻抗，物理网络不变，结果为 S 参数。
-  2 端口经 ABCD 实现，`S21 == 0` 的网络会报错；1 端口经 Z 实现，
-  理想开路（Γ = 1）会因奇异报错。`cascade`/`deembed` 同样要求非零传输。
+  1 端口经 Z 实现（理想开路 Γ=1 会报错）；2 端口经 ABCD 实现
+  （`S21 == 0` 会报错）；3+ 端口使用 N 端口矩阵公式
+  `S' = (S - ΓI)(I - ΓS)^-1`，`Γ = (new_z0 - old_z0)/(new_z0 + old_z0)`。
+  `cascade`/`deembed` 仍要求 2 端口和非零传输。
+
+## N 端口操作（multiport.mbt）
+
+- `Network::select_ports(ports)`：选任意 0 基端口子集（非空、无重复、在范围内），
+  其余端口端接各自参考阻抗；约化后的 S 子网络是主顺序子矩阵
+  `S[selected, selected]`（非 S 参数先转 S），保留所选端口的参考阻抗，
+  丢弃 2 端口噪声参数。返回 `ports = ports.length()` 的 S 参数网络。
+- `is_reciprocal(s_matrix, tolerance~=1e-9)`：任意 N 端口方阵互易性检查
+  `S[i][j] == S[j][i]`（绝对容差）；`Network::is_reciprocal` 检查所有频点。
+- `is_passive(s_matrix, tolerance~=1e-9)`：任意 N 端口无源性检查
+  `I - SᴴS >= 0`（最大奇异值 ≤ 1，带容差的 Hermitian PSD 消元）；
+  `Network::is_passive` 检查所有频点。
+- 非方阵/ragged/空/非有限矩阵均返回明确错误而不是 panic。
 
 ## 混合模式 S 参数（mixed_mode.mbt）
 

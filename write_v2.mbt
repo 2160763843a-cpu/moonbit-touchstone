@@ -8,7 +8,8 @@
 /// `[Reference]`, `[Matrix Format] Full`, `[Two-Port Data Order] 21_12`
 /// for 2-port networks, `[Network Data]`, the data records, optional
 /// `[Noise Data]` rows, and `[End]`. Data records are written in the
-/// standard `11 21 12 22` 2-port order; noise rows are
+/// standard `11 21 12 22` 2-port order, and row-major for 3+ ports;
+/// noise rows are
 /// `freq nf_min_db |gamma_opt| angle_deg rn_normalized` in the selected
 /// frequency unit. The output can be read back with `parse_s1p` /
 /// `parse_s2p`, including the stored noise parameters.
@@ -46,11 +47,7 @@ pub fn Network::to_touchstone_v2(
   let scale = unit.scale()
   for i, matrix in self.matrices {
     builder.write_string(format_number(self.freqs[i] / scale))
-    let order : Array[(Int32, Int32)] = if self.ports == 1 {
-      [(0, 0)]
-    } else {
-      [(0, 0), (1, 0), (0, 1), (1, 1)]
-    }
+    let order = touchstone_data_order(self.ports)
     for (row, col) in order {
       let (a, b) = complex_to_pair(matrix[row][col], format)
       builder.write_string("  \{format_number(a)} \{format_number(b)}")

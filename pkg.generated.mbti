@@ -32,6 +32,10 @@ pub fn insertion_loss_db(Complex) -> Double
 
 pub fn inverse_fft(Array[Complex]) -> Result[Array[Complex], String]
 
+pub fn is_passive(Array[Array[Complex]], tolerance? : Double) -> Result[Bool, String]
+
+pub fn is_reciprocal(Array[Array[Complex]], tolerance? : Double) -> Result[Bool, String]
+
 pub fn mixed_mode_to_s(MixedModeS) -> Result[Array[Array[Complex]], String]
 
 pub fn normalized_impedance(Complex, Double) -> Complex
@@ -41,6 +45,10 @@ pub fn output_stability_circle(Array[Array[Complex]]) -> Result[StabilityCircle,
 pub fn parse_s1p(String) -> Result[Network, String]
 
 pub fn parse_s2p(String) -> Result[Network, String]
+
+pub fn parse_s3p(String) -> Result[Network, String]
+
+pub fn parse_s4p(String) -> Result[Network, String]
 
 pub fn parse_touchstone(String, Int32) -> Result[Network, String]
 
@@ -170,6 +178,8 @@ pub fn Network::has_uniform_reference(Self) -> Bool
 pub fn Network::input_impedance_at(Self, Int32, port? : Int32) -> Result[Complex, String]
 pub fn Network::insertion_loss_at(Self, Int32) -> Result[Double, String]
 pub fn Network::interpolate_at(Self, Double) -> Result[Array[Array[Complex]], String]
+pub fn Network::is_passive(Self, tolerance? : Double) -> Result[Bool, String]
+pub fn Network::is_reciprocal(Self, tolerance? : Double) -> Result[Bool, String]
 pub fn Network::matrix_at(Self, Int32) -> Array[Array[Complex]]?
 pub fn Network::mixed_mode_at(Self, Int32) -> Result[MixedModeS, String]
 pub fn Network::noise_factor(Self, Double, Complex) -> Result[Double, String]
@@ -183,6 +193,7 @@ pub fn Network::reduce_to_one_port(Self, port? : Int32) -> Result[Self, String]
 pub fn Network::renormalize(Self, Double) -> Result[Self, String]
 pub fn Network::resample(Self, Array[Double]) -> Result[Self, String]
 pub fn Network::return_loss_at(Self, Int32) -> Result[Double, String]
+pub fn Network::select_ports(Self, Array[Int32]) -> Result[Self, String]
 pub fn Network::smith_chart_csv(Self) -> Result[String, String]
 pub fn Network::stability_at(Self, Int32) -> Result[Stability, String]
 pub fn Network::stability_circles_at(Self, Int32) -> Result[StabilityCircles, String]
