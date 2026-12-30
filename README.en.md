@@ -139,6 +139,7 @@ moon run cmd/main -- examples/series-resistor.s2p
 moon run cmd/main -- examples/load-100ohm.s1p
 moon run cmd/main -- examples/measured-amplifier.s2p
 moon run cmd/main -- examples/measured-antenna.s1p
+moon run cmd/main -- smith examples/skrf-ring-slot-measured.s1p -o smith.svg
 ```
 
 Install the library from mooncakes:
@@ -231,14 +232,18 @@ moon run cmd/main -- examples/measured-antenna.s1p
 | Export | `Network::to_csv / to_json / summary / smith_chart_csv`, `TimeDomainResponse::to_csv`, `format_freq`, `format_fixed` |
 | Complex | `Complex::new / from_polar / from_polar_deg / abs / arg / arg_deg / conj / reciprocal`, operators `+ - * /` and unary `-` |
 
-Full interface documentation is in [docs/API.md](docs/API.md). See also
-[CHANGELOG.md](CHANGELOG.md) for version history.
+Full interface documentation is in [docs/API.md](docs/API.md), 6 runnable
+task recipes in [docs/COOKBOOK.md](docs/COOKBOOK.md) (CI-verified via
+`cookbook_test.mbt`), throughput benchmarks in
+[docs/BENCHMARKS.md](docs/BENCHMARKS.md), and version history in
+[CHANGELOG.md](CHANGELOG.md).
 
 ## Testing
 
 ```bash
 moon check --deny-warn
 moon test --deny-warn
+moon bench --release   # optional: manual throughput benchmarks (not gated in CI)
 ```
 
 All fixtures use networks with known analytic solutions (series resistor,
@@ -265,7 +270,9 @@ all-target tests on Ubuntu / macOS / Windows.
 analytic formulas with `scikit_rf_used: false` only when `scikit-rf` is not
 installed). MoonBit tests assert element-wise equality within an absolute
 tolerance of **1e-9**. See [docs/VALIDATION.md](docs/VALIDATION.md) for the
-method and reproduction command. The suite currently has **106** passing tests.
+method and reproduction command. The suite currently has **117** passing tests
+(including deterministic round-trip property tests, Cookbook verification, and
+CLI Smith SVG XML tests).
 
 ## Roadmap
 

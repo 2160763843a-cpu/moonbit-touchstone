@@ -3,3 +3,7 @@ import {
   "moonbitlang/core/string",
   "moonbitlang/core/double",
 }
+
+import {
+  "moonbitlang/core/bench",
+} for "test"

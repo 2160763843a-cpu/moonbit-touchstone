@@ -101,6 +101,7 @@ moon run cmd/main -- examples/series-resistor.s2p
 moon run cmd/main -- examples/load-100ohm.s1p
 moon run cmd/main -- examples/measured-amplifier.s2p
 moon run cmd/main -- examples/measured-antenna.s1p
+moon run cmd/main -- smith examples/skrf-ring-slot-measured.s1p -o smith.svg
 ```
 
 作为库引用（已发布到 [mooncakes](https://mooncakes.io/docs/2160763843a-cpu/moonbit-touchstone)）：
@@ -234,13 +235,16 @@ test "mixed-mode S and Touchstone 2.0 round trip" {
 `load-100ohm.s1p`（100 Ω 负载），文件注释中写明了各自的解析解；
 `measured-amplifier.s2p`（2 端口 Touchstone 2.0，含噪声数据）和
 `measured-antenna.s1p`（1 端口扫频）是合成的实测风格演示数据。
-完整接口说明见 [docs/API.md](docs/API.md)，版本历史见 [CHANGELOG.md](CHANGELOG.md)。
+完整接口说明见 [docs/API.md](docs/API.md)，6 个可运行任务示例见
+[docs/COOKBOOK.md](docs/COOKBOOK.md)（同步由 `cookbook_test.mbt` 在 CI 中验证），
+吞吐量基准见 [docs/BENCHMARKS.md](docs/BENCHMARKS.md)，版本历史见 [CHANGELOG.md](CHANGELOG.md)。
 
 ## 测试
 
 ```bash
 moon check --deny-warn
 moon test --deny-warn
+moon bench --release   # 可选：手动运行性能基准（不作为 CI 门禁）
 ```
 
 测试 fixture 全部采用解析解已知的网络（串联电阻、L 型网络、理想直通、
@@ -261,7 +265,7 @@ Windows 三平台跑 `moon check --deny-warn`、格式检查与全目标测试�
 `evidence/reference.json`（`engine: "scikit-rf 1.9.0"`，`scikit_rf_used: true`；
 未安装 `scikit-rf` 时自动回退到 NumPy 公式并如实标记）；MoonBit 测试在 **1e-9**
 绝对容差内逐元素断言一致。方法与复现命令见
-[docs/VALIDATION.md](docs/VALIDATION.md)。当前共 **106** 个测试通过。
+[docs/VALIDATION.md](docs/VALIDATION.md)。当前共 **117** 个测试通过（含确定性往返属性测试、Cookbook 示例验证与 CLI Smith SVG XML 测试）。
 
 ## 路线图
 

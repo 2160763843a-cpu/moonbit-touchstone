@@ -2,6 +2,22 @@
 
 本项目遵循语义化版本号；以下按版本记录主要变更。
 
+## v0.16.0
+
+工程化与完成度打磨：确定性往返属性测试、性能基准、CLI Smith 圆图 SVG 导出与 CI 验证的 Cookbook 文档。
+
+- **往返一致性属性测试**（`property_test.mbt`）：
+  - 基于固定种子的 SplitMix64 伪随机数生成器，覆盖 1/2/3/4 端口、RI/MA/DB 三种数据格式、四种频率单位、Touchstone 1.0 与 2.0（含 Full / Lower / Upper 三角布局、每端口 `[Reference]`、2 端口噪声数据以及零值/负零/DC/±180° 分支切割/小幅值/有源增益边界），共验证 264 组随机 S 参数网络的 `parse(write(x)) == x`（含 `parse_touchstone` 与 `parse_touchstone_auto`），在 `wasm` / `wasm-gc` / `js` 全目标均无不一致发现。
+- **性能基准与文档**（`bench_test.mbt`、`docs/BENCHMARKS.md`）：
+  - 新增 `@bench.T` 基准入口（`moon bench --release`），测试 10,001 频点 4 端口 `.s4p` 解析、10,001 频点 2 端口级联与 2/4 端口 50→75 Ω 重归一化吞吐量；基准仅手动执行，不作为 CI 门禁。
+  - 在 `docs/BENCHMARKS.md` 记录本机 `wasm --release` 与 `js --release` 实测均值、标准差与估算吞吐量及复现命令。
+- **CLI Smith 圆图 SVG 导出**（`cmd/main/smith_svg.mbt`、`cmd/main/main.mbt`）：
+  - 新增子命令 `moon run cmd/main -- smith <file.sNp|file.ts> [-o <out.svg>]`，纯字符串零依赖生成独立 Smith 圆图 SVG（单位圆与裁剪等电阻圆/等电抗弧网格、`S11` 轨迹 `<path>`、起止/中间频点标记与 tooltip、图例页脚）；全部动态文本执行 XML 特殊字符转义（`& < > " '` 与非法控制字符处理）。
+  - 在 `cmd/main/main_wbtest.mbt` 增加严格 XML 良构校验、特殊字符转义测试与真实示例文件（`skrf-ring-slot-measured.s1p`、`series-resistor.s2p`）端到端测试。
+- **Cookbook 文档与 CI 验证**（`docs/COOKBOOK.md`、`cookbook_test.mbt`）：
+  - 新增 `docs/COOKBOOK.md`，收录 6 个实用射频示例（解析与指标、级联与重归一化、重采样与夹具去嵌入、混合模式与差分指标、时域/TDR 与因果性诊断、噪声相关矩阵与多级 Friis 级联），所有示例同步镜像到 `cookbook_test.mbt`，随 `moon test --deny-warn` 与 CI 自动校验。
+  - 版本号 `0.16.0`（共 117 个测试全部通过）。
+
 ## v0.15.0
 
 RF 分析深化：TDR 阻抗剖面、无源性/因果性结构化诊断、噪声相关矩阵与多级 Friis 级联分析、差分指标。

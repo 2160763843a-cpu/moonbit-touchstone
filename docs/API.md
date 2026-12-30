@@ -377,11 +377,18 @@ Touchstone 2.0 与 2.1 关键字行（支持 N 端口，含 `[Number of Ports] >
 ## 命令行（cmd/main）
 
 ```bash
-moon run cmd/main                          # 内嵌 demo
-moon run cmd/main -- path/to/file.s2p      # 读取 .s1p/.s2p/.s4p/.s5p/.s8p 等任意 .sNp
-moon run cmd/main -- path/to/file.ts       # 读取 Touchstone 2.0 .ts 文件
-moon run cmd/main -- --help                # 查看用法
+moon run cmd/main                                             # 内嵌 demo
+moon run cmd/main -- path/to/file.s2p                         # 读取 .s1p/.s2p/.s4p/.s5p/.s8p 等任意 .sNp
+moon run cmd/main -- path/to/file.ts                          # 读取 Touchstone 2.0/2.1 .ts 文件
+moon run cmd/main -- smith path/to/file.s1p                   # 将 S11 轨迹以 Smith 圆图 SVG 输出到 stdout
+moon run cmd/main -- smith path/to/file.s1p -o smith.svg      # 将 Smith 圆图 SVG 写入文件
+moon run cmd/main -- --help                                   # 查看用法
 ```
 
-文件模式打印 summary、CSV 导出与 Smith 圆图 CSV；未知扩展名、文件不可读或
-解析失败时打印错误并以非零码退出（不静默回退到 demo）。
+文件模式打印 summary、CSV 导出与 Smith 圆图 CSV；`smith` 子命令纯字符串生成包含
+等电阻/等电抗圆网格、`S11` 轨迹 `<path>` 与频点标记的独立合法 XML/SVG（支持 `-o` /
+`--output` 写文件，并对标题、文件名与标注做完整 XML 转义）；未知扩展名、非法选项、
+文件不可读或解析失败时打印错误并以非零码退出（不静默回退到 demo）。
+
+延伸文档：实用代码示例见 [COOKBOOK.md](COOKBOOK.md)，性能基准见 [BENCHMARKS.md](BENCHMARKS.md)，
+独立数值验证见 [VALIDATION.md](VALIDATION.md)。
