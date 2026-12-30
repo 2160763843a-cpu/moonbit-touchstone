@@ -1,0 +1,31 @@
+// Generated file, DON'T EDIT IT
+package "2160763843a-cpu/moonbit-touchstone/cmd/wasm"
+
+// Values
+pub fn ts_analyze(Int32) -> Int32
+
+pub fn ts_get_error_byte(Int32) -> Int32
+
+pub fn ts_get_error_len() -> Int32
+
+pub fn ts_get_json_byte(Int32) -> Int32
+
+pub fn ts_get_json_len() -> Int32
+
+pub fn ts_get_svg_byte(Int32) -> Int32
+
+pub fn ts_get_svg_len() -> Int32
+
+pub fn ts_push_input_char(Int32) -> Unit
+
+pub fn ts_push_title_char(Int32) -> Unit
+
+pub fn ts_reset_input() -> Unit
+
+// Errors
+
+// Types and methods
+
+// Type aliases
+
+// Traits
