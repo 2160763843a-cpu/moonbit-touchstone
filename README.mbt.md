@@ -104,6 +104,8 @@ moon run cmd/main -- examples/measured-antenna.s1p
 moon run cmd/main -- smith examples/skrf-ring-slot-measured.s1p -o smith.svg
 ```
 
+在线演示（MoonBit 编译的 WebAssembly，浏览器内解析 .s1p/.s2p 并渲染 Smith 圆图）：https://2160763843a-cpu.github.io/moonbit-touchstone/
+
 作为库引用（已发布到 [mooncakes](https://mooncakes.io/docs/2160763843a-cpu/moonbit-touchstone)）：
 
 ```bash
@@ -265,7 +267,7 @@ Windows 三平台跑 `moon check --deny-warn`、格式检查与全目标测试�
 `evidence/reference.json`（`engine: "scikit-rf 1.9.0"`，`scikit_rf_used: true`；
 未安装 `scikit-rf` 时自动回退到 NumPy 公式并如实标记）；MoonBit 测试在 **1e-9**
 绝对容差内逐元素断言一致。方法与复现命令见
-[docs/VALIDATION.md](docs/VALIDATION.md)。当前共 **117** 个测试通过（含确定性往返属性测试、Cookbook 示例验证与 CLI Smith SVG XML 测试）。
+[docs/VALIDATION.md](docs/VALIDATION.md)。当前共 **119** 个测试通过（含确定性往返属性测试、Cookbook 示例验证与 CLI Smith SVG XML 测试）。
 
 ## 路线图
 

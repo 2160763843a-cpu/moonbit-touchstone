@@ -142,6 +142,8 @@ moon run cmd/main -- examples/measured-antenna.s1p
 moon run cmd/main -- smith examples/skrf-ring-slot-measured.s1p -o smith.svg
 ```
 
+Live demo (MoonBit compiled to WebAssembly, parses .s1p/.s2p and renders a Smith chart in your browser): https://2160763843a-cpu.github.io/moonbit-touchstone/
+
 Install the library from [mooncakes.io](https://mooncakes.io/docs/2160763843a-cpu/moonbit-touchstone):
 
 ```bash
@@ -270,7 +272,7 @@ all-target tests on Ubuntu / macOS / Windows.
 analytic formulas with `scikit_rf_used: false` only when `scikit-rf` is not
 installed). MoonBit tests assert element-wise equality within an absolute
 tolerance of **1e-9**. See [docs/VALIDATION.md](docs/VALIDATION.md) for the
-method and reproduction command. The suite currently has **117** passing tests
+method and reproduction command. The suite currently has **119** passing tests
 (including deterministic round-trip property tests, Cookbook verification, and
 CLI Smith SVG XML tests).
 
