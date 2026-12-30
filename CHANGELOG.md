@@ -2,6 +2,21 @@
 
 本项目遵循语义化版本号；以下按版本记录主要变更。
 
+## v0.13.0
+
+验收加固：v0.12.0 复查修复、`scikit-rf 1.9.0` 真实对照验证与 BSD 许可实测数据集示例。
+
+- **v0.12.0 复查与边界加固**：
+  - `convert.mbt` / `deembed.mbt`：修复全局 `max_entry` 主元阈值在混合量纲矩阵（如 MOSFET `H = [[1e6 Ω, 0], [100, 1e-7 S]]`）与高电抗夹具（`ABCD = [[1, 1e13 Ω], [0, 1]]`）上误报奇异的问题——`H ↔ G` 与夹具 `ABCD` 求逆改用量纲无关的 2×2 精确逆，`matrix_inverse` 改为按行缩放部分主元消元。
+  - `gain_circle.mbt`：当 `S21 = 0`（无前向传输）时直接返回明确错误，避免对隔离器件返回虚幻正增益圆。
+  - `convert.mbt`：`convert_matrix` / `s_to_abcd` / `abcd_to_s` 补齐正有限参考阻抗 `z0 > 0` 校验（与 `s_to_h` / `renormalize` / `input_impedance` 一致）。
+- **`scikit-rf 1.9.0` 真实独立对照验证**：
+  - 在独立 venv 中安装并运行 `scikit-rf 1.9.0` 重算 `evidence/reference.json`（`engine: "scikit-rf 1.9.0"`，`scikit_rf_available: true`，`scikit_rf_used: true`），同步更新 `docs/VALIDATION.md` 与 `moonbit-touchstone_test.mbt` 断言（容差保持 `1e-9`，实测最大偏差 `< 1e-13`）。
+- **开源合规真实 VNA 数据集与测试**：
+  - 从 `scikit-rf v1.9.0`（BSD-3-Clause）原样引入 `examples/skrf-ring-slot-measured.s1p`（75–110 GHz WR-10 波导环形缝隙天线真实 VNA 实测 1 端口，101 频点）与配套 `examples/skrf-ring-slot.s2p`（2 端口 WR-10 环形缝隙参考数据，201 频点），并在 `examples/README.md` 附完整 BSD-3-Clause 许可与上游链接。
+  - 在 `cmd/main/main_wbtest.mbt` 新增两份真实文件的端到端读取、解析、无源/互易性与 RL/IL 范围断言测试；同步更新中英文 README。
+  - 版本号 `0.13.0`（共 96 个测试全部通过）。
+
 ## v0.12.0
 
 射频公式、Touchstone 1.0/2.0 规范一致性、数值健壮性与 CLI/文档修复。

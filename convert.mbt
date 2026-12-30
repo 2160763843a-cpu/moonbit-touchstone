@@ -84,6 +84,9 @@ pub fn convert_matrix(
       )
     }
   }
+  if z0 <= 0.0 || !z0.is_finite() {
+    return Err("reference impedance must be positive and finite, got \{z0}")
+  }
   if from == to {
     return Ok(matrix)
   }
@@ -130,8 +133,10 @@ pub fn convert_matrix(
       if !is_two_by_two(matrix) {
         return Err("H/G parameters are only defined for 2-port networks")
       }
-      // G is the matrix inverse of H (and vice versa) in physical units.
-      matrix_inverse(matrix)
+      // G is the 2x2 matrix inverse of H (and vice versa) in physical units;
+      // use the unit-invariant 2x2 inverse so mixed ohm/siemens entries do not
+      // trigger false singularity across row scales.
+      invert_two_by_two(matrix)
     }
     (H, Z) | (H, Y) | (G, Z) | (G, Y) => {
       let s = match convert_matrix(matrix, from, S, z0) {
@@ -164,6 +169,9 @@ pub fn s_to_abcd(
   if !is_two_by_two(s) {
     return Err("ABCD parameters are only defined for a 2x2 2-port S matrix")
   }
+  if z0 <= 0.0 || !z0.is_finite() {
+    return Err("reference impedance must be positive and finite, got \{z0}")
+  }
   let s11 = s[0][0]
   let s12 = s[0][1]
   let s21 = s[1][0]
@@ -189,6 +197,9 @@ pub fn abcd_to_s(
 ) -> Result[Array[Array[Complex]], String] {
   if !is_two_by_two(abcd) {
     return Err("ABCD parameters are only defined for a 2x2 2-port matrix")
+  }
+  if z0 <= 0.0 || !z0.is_finite() {
+    return Err("reference impedance must be positive and finite, got \{z0}")
   }
   let a = abcd[0][0]
   let b = abcd[0][1]
@@ -393,9 +404,37 @@ fn matrix_mul(
 }
 
 ///|
-/// Matrix inverse via Gauss-Jordan elimination with partial pivoting.
-/// Returns an error string for a (numerically) singular matrix instead of
-/// panicking, so conversions of degenerate networks fail gracefully.
+/// Unit-invariant 2x2 complex matrix inverse. Used for mixed-unit matrices
+/// such as H/G (ohm + siemens) and ABCD (1, ohm, siemens, 1) where `a00*a11`
+/// and `a01*a10` are both dimensionless.
+fn invert_two_by_two(
+  m : Array[Array[Complex]],
+) -> Result[Array[Array[Complex]], String] {
+  if !is_two_by_two(m) {
+    return Err("matrix must be 2x2")
+  }
+  for row in m {
+    for value in row {
+      if !value.re.is_finite() || !value.im.is_finite() {
+        return Err("matrix entries must be finite")
+      }
+    }
+  }
+  let p1 = m[0][0] * m[1][1]
+  let p2 = m[0][1] * m[1][0]
+  let det = p1 - p2
+  let scale = if p1.abs() > p2.abs() { p1.abs() } else { p2.abs() }
+  if scale == 0.0 || det.abs() <= scale * 1.0e-12 {
+    return Err("matrix is singular and cannot be inverted")
+  }
+  Ok([[m[1][1] / det, -m[0][1] / det], [-m[1][0] / det, m[0][0] / det]])
+}
+
+///|
+/// Matrix inverse via Gauss-Jordan elimination with partial pivoting and
+/// per-row relative singularity checks. Returns an error string for a
+/// (numerically) singular matrix instead of panicking, so conversions of
+/// degenerate networks fail gracefully.
 fn matrix_inverse(
   a : Array[Array[Complex]],
 ) -> Result[Array[Array[Complex]], String] {
@@ -403,25 +442,26 @@ fn matrix_inverse(
   if n == 0 {
     return Err("matrix must be a non-empty square matrix")
   }
-  let mut max_entry = 0.0
-  for row in a {
+  let row_scales : Array[Double] = Array::make(n, 0.0)
+  for i, row in a {
     if row.length() != n {
       return Err("matrix must be square with equal row lengths (ragged matrix)")
     }
+    let mut row_max = 0.0
     for value in row {
       let mag = value.abs()
       if !mag.is_finite() {
         return Err("matrix entries must be finite")
       }
-      if mag > max_entry {
-        max_entry = mag
+      if mag > row_max {
+        row_max = mag
       }
     }
+    if row_max == 0.0 {
+      return Err("matrix is singular and cannot be inverted")
+    }
+    row_scales[i] = row_max
   }
-  if max_entry == 0.0 {
-    return Err("matrix is singular and cannot be inverted")
-  }
-  let pivot_tol = max_entry * 1.0e-12
   // Augmented matrix [a | I], mutated in place.
   let aug : Array[Array[Complex]] = Array::makei(n, fn(i) {
     Array::makei(2 * n, fn(j) {
@@ -435,23 +475,29 @@ fn matrix_inverse(
     })
   })
   for col in 0..<n {
-    // Partial pivot: largest magnitude in this column at or below `col`.
+    // Scaled partial pivot: pick the row maximizing |aug[row][col]| / row_scales[row].
     let mut pivot = col
     let mut pivot_abs = aug[col][col].abs()
+    let mut pivot_rel = pivot_abs / row_scales[col]
     for row in (col + 1)..<n {
       let candidate = aug[row][col].abs()
-      if candidate > pivot_abs {
+      let candidate_rel = candidate / row_scales[row]
+      if candidate_rel > pivot_rel {
         pivot = row
         pivot_abs = candidate
+        pivot_rel = candidate_rel
       }
     }
-    if pivot_abs <= pivot_tol {
+    if pivot_rel <= 1.0e-12 || pivot_abs == 0.0 {
       return Err("matrix is singular and cannot be inverted")
     }
     if pivot != col {
       let tmp = aug[col]
       aug[col] = aug[pivot]
       aug[pivot] = tmp
+      let tmp_scale = row_scales[col]
+      row_scales[col] = row_scales[pivot]
+      row_scales[pivot] = tmp_scale
     }
     let pivot_value = aug[col][col]
     for j in 0..<(2 * n) {

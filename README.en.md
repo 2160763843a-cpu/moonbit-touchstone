@@ -168,19 +168,25 @@ test "quick start: parse and measure insertion loss" {
 
 ## Examples
 
-`examples/` contains analytic fixtures `series-resistor.s2p` (50 Ω series
-resistor) and `load-100ohm.s1p` (100 Ω load), whose file comments document
-their analytic solutions, plus synthetic measured-style demo files:
+In addition to analytic fixtures (`series-resistor.s2p`, `load-100ohm.s1p`)
+and synthetic demos (`measured-amplifier.s2p`, `measured-antenna.s1p`),
+`examples/` includes two verbatim BSD-3-Clause datasets from
+[scikit-rf](https://github.com/scikit-rf/scikit-rf) `v1.9.0` (full provenance
+and license notice in [examples/README.md](examples/README.md)):
 
-- `examples/measured-amplifier.s2p`: Touchstone 2.0, `# GHz S MA R 50`,
-  8 frequency points with a full `[Network Data]` section and `[Noise Data]`
-  (NFmin, Γopt, Rn); demonstrates 2.0 parsing, noise parameter reading,
-  summary / CSV / Smith export and `to_touchstone_v2` round trips.
-- `examples/measured-antenna.s1p`: 1-port antenna impedance sweep
-  (11 frequency points), demonstrating 1-port metrics and Smith-chart trace
-  export.
+- `examples/skrf-ring-slot-measured.s1p`: Genuine 1-port VNA measurement of a
+  WR-10 (75–110 GHz) waveguide ring slot antenna (101 frequency points,
+  interleaved `! Port Impedance` comments, RL ≈ 0.75–23.12 dB).
+- `examples/skrf-ring-slot.s2p`: Companion 2-port WR-10 waveguide ring slot
+  reference dataset (201 frequency points, 75–110 GHz, passive & reciprocal,
+  RL ≈ 1.35–20.83 dB, IL ≈ 0.20–5.85 dB).
+- `examples/measured-amplifier.s2p`: Synthetic Touchstone 2.0 2-port amplifier
+  demo (8 points with `[Noise Data]`, physical-ohm `Rn`).
+- `examples/measured-antenna.s1p`: Synthetic 1-port antenna sweep (11 points).
 
 ```bash
+moon run cmd/main -- examples/skrf-ring-slot-measured.s1p
+moon run cmd/main -- examples/skrf-ring-slot.s2p
 moon run cmd/main -- examples/measured-amplifier.s2p
 moon run cmd/main -- examples/measured-antenna.s1p
 ```
@@ -233,12 +239,13 @@ all-target tests on Ubuntu / macOS / Windows.
 
 ## Independent numerical validation
 
-`tools/reference_check.py` uses `skrf.Network` when `scikit-rf` is installed
-and otherwise falls back to NumPy analytic formulas, recording the actual
-engine honestly in `evidence/reference.json` (`engine` and `scikit_rf_used`).
-MoonBit tests assert element-wise equality within an absolute tolerance of
-**1e-9**. See [docs/VALIDATION.md](docs/VALIDATION.md) for the method and
-reproduction command. The suite currently has **91** passing tests.
+`tools/reference_check.py` computes reference values with **`scikit-rf 1.9.0`**
+(`skrf.Network`) and records them honestly in `evidence/reference.json`
+(`engine: "scikit-rf 1.9.0"`, `scikit_rf_used: true`; falls back to NumPy
+analytic formulas with `scikit_rf_used: false` only when `scikit-rf` is not
+installed). MoonBit tests assert element-wise equality within an absolute
+tolerance of **1e-9**. See [docs/VALIDATION.md](docs/VALIDATION.md) for the
+method and reproduction command. The suite currently has **96** passing tests.
 
 ## Roadmap
 
