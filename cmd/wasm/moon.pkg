@@ -1,0 +1,8 @@
+import {
+  "2160763843a-cpu/moonbit-touchstone" @touchstone,
+  "moonbitlang/core/encoding/utf8",
+}
+
+supported_targets = "wasm-gc+wasm+js"
+
+pkgtype(kind: "foreign_library")

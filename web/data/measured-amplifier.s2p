@@ -1,0 +1,32 @@
+! Measured-style synthetic 2-port amplifier demo data (not a real device).
+! Touchstone 2.0 file with keyword headers and noise parameters.
+! Data format: GHz, S parameters, linear magnitude / angle in degrees, 50 ohm.
+! File order for each row: S11, S21, S12, S22.
+[Version] 2.0
+# GHz S MA R 50
+[Number of Ports] 2
+[Number of Frequencies] 8
+[Number of Noise Frequencies] 8
+[Reference] 50 50
+[Matrix Format] Full
+[Two-Port Data Order] 21_12
+[Network Data]
+0.8  0.18 -125  7.85 -15   0.020 20    0.16 45
+1.0  0.15 -140  8.05 -28   0.018 5     0.14 20
+1.2  0.13 -155  8.12 -42   0.017 -15   0.13 0
+1.5  0.10 -175  7.95 -62   0.016 -35   0.11 -25
+1.8  0.12 160   7.60 -82   0.018 -55   0.13 -50
+2.1  0.16 130   7.15 -104  0.021 -80   0.17 -75
+2.4  0.21 100   6.55 -126  0.025 -100  0.22 -105
+2.7  0.27 70    5.80 -150  0.030 -125  0.28 -135
+! Noise rows: freq(GHz), NFmin(dB), |Gamma_opt|, angle(deg), Rn(ohm).
+[Noise Data]
+0.8  1.65 0.34 125 9.0
+1.0  1.52 0.32 115 8.5
+1.2  1.45 0.30 100 8.0
+1.5  1.42 0.28 80  7.5
+1.8  1.48 0.30 55  8.0
+2.1  1.58 0.33 30  8.5
+2.4  1.72 0.37 5   9.5
+2.7  1.90 0.42 -20 10.5
+[End]
