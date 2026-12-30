@@ -7,11 +7,14 @@
 ///   `.s5p`, `.s8p`) or `.ts` reads a Touchstone file, prints its summary
 ///   report, CSV export and Smith-chart CSV. Unknown extensions return an
 ///   error with a non-zero exit code instead of falling back to the demo.
+/// - `moon run cmd/main -- smith path/to/file.sNp [-o out.svg]` exports the
+///   port-1 `S11` trace as a standalone Smith chart SVG (to stdout or `-o`).
 async fn main {
   match parse_cli_args(@env.args()) {
     Demo => run_demo()
     Help => print_usage()
     File(path, ports) => run_file(path, ports)
+    SmithSvg(path, ports, out_path) => run_smith_svg(path, ports, out_path)
     Error(message) => {
       println("error: \{message}")
       @env.exit(1)
@@ -22,15 +25,22 @@ async fn main {
 ///|
 fn print_usage() -> Unit {
   println("Usage:")
-  println("  moon run cmd/main                       Run embedded demo")
   println(
-    "  moon run cmd/main -- <file.sNp|file.ts> Parse and report a Touchstone file",
+    "  moon run cmd/main                                   Run embedded demo",
+  )
+  println(
+    "  moon run cmd/main -- <file.sNp|file.ts>             Parse and report a Touchstone file",
+  )
+  println(
+    "  moon run cmd/main -- smith <file> [-o <out.svg>]    Export S11 Smith chart SVG",
   )
 }
 
 ///|
-/// Read, parse and report one Touchstone file from disk.
-async fn run_file(path : String, ports_opt : Int32?) -> Unit {
+async fn read_and_parse_file(
+  path : String,
+  ports_opt : Int32?,
+) -> @touchstone.Network {
   let text = @fs.read_text(path) catch {
     _ => {
       println("error: cannot read file: \{path}")
@@ -41,13 +51,19 @@ async fn run_file(path : String, ports_opt : Int32?) -> Unit {
     Some(ports) => @touchstone.parse_touchstone(text, ports)
     None => @touchstone.parse_touchstone_auto(text)
   }
-  let network = match parsed {
+  match parsed {
     Ok(n) => n
     Err(message) => {
       println("error: parse failed for \{path}: \{message}")
       @env.exit(1)
     }
   }
+}
+
+///|
+/// Read, parse and report one Touchstone file from disk.
+async fn run_file(path : String, ports_opt : Int32?) -> Unit {
+  let network = read_and_parse_file(path, ports_opt)
   println("File: \{path}")
   println(network.summary())
   println("CSV export:")
@@ -58,6 +74,38 @@ async fn run_file(path : String, ports_opt : Int32?) -> Unit {
       println(csv)
     }
     Err(message) => println("Smith chart export failed: \{message}")
+  }
+}
+
+///|
+/// Read a Touchstone file and export its port-1 S11 trajectory as a Smith
+/// chart SVG either to stdout or to `out_path`.
+async fn run_smith_svg(
+  path : String,
+  ports_opt : Int32?,
+  out_path : String?,
+) -> Unit {
+  let network = read_and_parse_file(path, ports_opt)
+  let svg = match render_smith_chart_svg(network, path) {
+    Ok(content) => content
+    Err(message) => {
+      println("error: \{message}")
+      @env.exit(1)
+    }
+  }
+  match out_path {
+    Some(target) => {
+      @fs.write_text(target, svg, create_mode=CreateOrTruncate) catch {
+        _ => {
+          println("error: cannot write SVG file: \{target}")
+          @env.exit(1)
+        }
+      }
+      println(
+        "Wrote Smith chart SVG (\{network.point_count()} points) to \{target}",
+      )
+    }
+    None => println(svg)
   }
 }
 
@@ -116,6 +164,7 @@ priv enum CliAction {
   Demo
   Help
   File(String, Int32?)
+  SmithSvg(String, Int32?, String?)
   Error(String)
 }
 
@@ -188,9 +237,51 @@ fn parse_cli_args(args : Array[String]) -> CliAction {
       return Help
     }
   }
+  if user_args[0] == "smith" {
+    return parse_smith_subcommand(user_args)
+  }
   let path = user_args[0]
   match parse_touchstone_ext_ports(path) {
     Ok(ports) => File(path, ports)
     Err(message) => Error(message)
+  }
+}
+
+///|
+fn parse_smith_subcommand(user_args : Array[String]) -> CliAction {
+  let mut input_path : String? = None
+  let mut output_path : String? = None
+  let mut i = 1
+  while i < user_args.length() {
+    let arg = user_args[i]
+    if arg == "-o" || arg == "--output" {
+      if i + 1 >= user_args.length() {
+        return Error("missing output path after '\{arg}'")
+      }
+      if output_path is Some(_) {
+        return Error("duplicate output option '\{arg}'")
+      }
+      output_path = Some(user_args[i + 1])
+      i += 2
+    } else if arg.has_prefix("-") {
+      return Error("unknown option '\{arg}' for smith subcommand")
+    } else {
+      if input_path is Some(_) {
+        return Error("unexpected extra argument '\{arg}' for smith subcommand")
+      }
+      input_path = Some(arg)
+      i += 1
+    }
+  }
+  match input_path {
+    None =>
+      Error(
+        "smith subcommand requires a Touchstone input file: smith <file.sNp|file.ts> [-o <out.svg>]",
+      )
+    Some(path) =>
+      match parse_touchstone_ext_ports(path) {
+        Ok(ports) => SmithSvg(path, ports, output_path)
+        Err(message) => Error(message)
+      }
   }
 }
