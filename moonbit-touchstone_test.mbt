@@ -221,10 +221,10 @@ test "parse errors carry line numbers" {
     Ok(_) => fail("expected parse error")
     Err(message) => assert_true(message.contains("line 1"), msg=message)
   }
-  let unknown_keyword = @moonbit-touchstone.parse_s1p(
-    "[Version] 2.0\n[Wavelength] 3\n1.0 0 0\n",
+  let bad_version = @moonbit-touchstone.parse_s1p(
+    "[Version] 3.0\n# GHz S RI R 50\n[Number of Ports] 1\n[Network Data]\n1.0 0 0\n[End]\n",
   )
-  match unknown_keyword {
+  match bad_version {
     Ok(_) => fail("expected parse error")
     Err(message) => assert_true(message.contains("unsupported"), msg=message)
   }
@@ -257,11 +257,11 @@ test "Touchstone 2.0 keyword header, reference and sections" {
   // and noise sections must not leak into the network data.
   let text =
     #|[Version] 2.0
+    #|# GHz S RI R 50
+    #|[Number of Ports] 2
     #|[Begin Information]
     #|measured on a VNA, do not parse 1 2 3
     #|[End Information]
-    #|# GHz S RI R 50
-    #|[Number of Ports] 2
     #|[Number of Frequencies] 1
     #|[Number of Noise Frequencies] 1
     #|[Reference] 75 75
@@ -1579,6 +1579,9 @@ test "mixed-mode S: asymmetric coupling splits into Sdd/Sdc/Scd/Scc" {
     matrices: [s],
     noise: [],
     reference_impedances: [50.0, 50.0, 50.0, 50.0],
+    version: @moonbit-touchstone.TouchstoneVersion::V1_0,
+    information: [],
+    mixed_mode_order: [],
   }
   match network.mixed_mode_at(0) {
     Ok(via_network) => assert_block_close(via_network.sdd, expected, 1.0e-12)
@@ -1734,9 +1737,9 @@ test "noise figure uses Fmin, Gamma_opt and normalized Rn analytically" {
 test "network noise figure reads stored noise data and missing rows error" {
   let text =
     #|[Version] 2.0
-    #|[Reference] 75 75
     #|# GHz S RI R 50
     #|[Number of Ports] 2
+    #|[Reference] 75 75
     #|[Number of Noise Frequencies] 1
     #|[Network Data]
     #|1.0  0.1 0  0.9 0  0.8 0  0.2 0
@@ -1952,6 +1955,9 @@ fn make_s21_network(
     matrices,
     noise: [],
     reference_impedances: [50.0, 50.0],
+    version: @moonbit-touchstone.TouchstoneVersion::V1_0,
+    information: [],
+    mixed_mode_order: [],
   }
 }
 
@@ -2735,6 +2741,9 @@ test "independent scikit-rf reference values match MoonBit computations" {
     matrices: [s_a],
     noise: [],
     reference_impedances: [50.0, 50.0],
+    version: @moonbit-touchstone.TouchstoneVersion::V1_0,
+    information: [],
+    mixed_mode_order: [],
   }
   let network_b : @moonbit-touchstone.Network = {
     ports: 2,
@@ -2744,6 +2753,9 @@ test "independent scikit-rf reference values match MoonBit computations" {
     matrices: [s_b],
     noise: [],
     reference_impedances: [50.0, 50.0],
+    version: @moonbit-touchstone.TouchstoneVersion::V1_0,
+    information: [],
+    mixed_mode_order: [],
   }
   let expected_a_z = [
     [
@@ -3226,6 +3238,9 @@ test "to_csv disambiguates 10+ ports, to_json preserves refs and noise, v2 omits
     matrices: [zero_mat],
     noise: [],
     reference_impedances: Array::make(n, 50.0),
+    version: @moonbit-touchstone.TouchstoneVersion::V1_0,
+    information: [],
+    mixed_mode_order: [],
   }
   let csv11 = net11.to_csv()
   assert_true(csv11.contains("s1_11_re,s1_11_im"), msg=csv11)
@@ -3362,6 +3377,9 @@ test "mixed-unit H<->G inversion and high-reactance ABCD de-embedding stay well-
     matrices: [fixture_s],
     noise: [],
     reference_impedances: [50.0, 50.0],
+    version: @moonbit-touchstone.TouchstoneVersion::V1_0,
+    information: [],
+    mixed_mode_order: [],
   }
   let through = unwrap_network(
     @moonbit-touchstone.parse_s2p(through_text(50.0)),
@@ -3411,4 +3429,806 @@ test "convert_matrix, s_to_abcd and abcd_to_s reject non-positive z0" {
     )
     is Err(_),
   )
+}
+
+///|
+test "Touchstone 2.1 parses and round-trips preserving version, per-port refs, and noise" {
+  // Based on IBIS Touchstone 2.1 Specification Example 18.
+  let v21_text =
+    #|! 2-port network, S-parameter and noise data
+    #|[Version] 2.1
+    #|#
+    #|[Number of Ports] 2
+    #|[Two-Port Data Order] 21_12
+    #|[Number of Frequencies] 2
+    #|[Number of Noise Frequencies] 2
+    #|[Reference] 50 25.0
+    #|[Network Data]
+    #|2  0.95  -26 3.57 157 0.04 76 0.66 -14
+    #|22 0.60 -144 1.30  40 0.14 40 0.56 -85
+    #|[Noise Data]
+    #|4  0.7 0.64  69 19
+    #|18 2.7 0.46 -33 20
+    #|[End]
+  let net = unwrap_network(@moonbit-touchstone.parse_touchstone_auto(v21_text))
+  assert_eq(net.version, @moonbit-touchstone.TouchstoneVersion::V2_1)
+  assert_eq(net.version.name(), "2.1")
+  assert_eq(net.ports, 2)
+  assert_eq(net.point_count(), 2)
+  assert_close(net.freq_at(0).unwrap(), 2.0e9, 1.0e-3)
+  assert_close(net.freq_at(1).unwrap(), 22.0e9, 1.0e-3)
+  assert_eq(net.reference_impedances, [50.0, 25.0])
+  assert_eq(net.noise.length(), 2)
+  assert_close(net.noise[0].rn_normalized, 19.0 / 50.0, 1.0e-12)
+  assert_close(net.noise[1].rn_normalized, 20.0 / 50.0, 1.0e-12)
+  // Writing back preserves [Version] 2.1, per-port [Reference], data, and noise.
+  let written = net.to_touchstone_v2(format=@moonbit-touchstone.DataFormat::MA)
+  assert_true(written.has_prefix("[Version] 2.1\n"), msg=written)
+  assert_true(written.contains("[Reference] 50 25\n"), msg=written)
+  let back = unwrap_network(@moonbit-touchstone.parse_touchstone_auto(written))
+  assert_eq(back.version, @moonbit-touchstone.TouchstoneVersion::V2_1)
+  assert_eq(back.reference_impedances, [50.0, 25.0])
+  assert_complex_close(
+    back.param_at(0, 1, 0).unwrap(),
+    net.param_at(0, 1, 0).unwrap(),
+    1.0e-9,
+  )
+  assert_close(back.noise[0].rn_normalized, 19.0 / 50.0, 1.0e-9)
+  assert_close(back.noise[1].rn_normalized, 20.0 / 50.0, 1.0e-9)
+  // Existing 2.0 path stays unchanged and writes [Version] 2.0.
+  let v20_text =
+    #|[Version] 2.0
+    #|# GHz S RI R 50
+    #|[Number of Ports] 1
+    #|[Number of Frequencies] 1
+    #|[Network Data]
+    #|1.0 0.25 0
+    #|[End]
+  let net20 = unwrap_network(@moonbit-touchstone.parse_s1p(v20_text))
+  assert_eq(net20.version, @moonbit-touchstone.TouchstoneVersion::V2_0)
+  assert_true(net20.to_touchstone_v2().has_prefix("[Version] 2.0\n"))
+  // Checked writer can explicitly upgrade version to 2.1.
+  let upgraded = match
+    net20.to_touchstone_v2_checked(
+      version=@moonbit-touchstone.TouchstoneVersion::V2_1,
+    ) {
+    Ok(s) => s
+    Err(message) => fail(message)
+  }
+  assert_true(upgraded.has_prefix("[Version] 2.1\n"))
+  assert_eq(
+    unwrap_network(@moonbit-touchstone.parse_s1p(upgraded)).version,
+    @moonbit-touchstone.TouchstoneVersion::V2_1,
+  )
+}
+
+///|
+test "Touchstone 1.1 per-port option-line reference resistances (TSIRD 5.1)" {
+  let v11_two =
+    #|! Per-port option-line references per Touchstone 2.1 spec TSIRD 5.1
+    #|# S GHz RI R 50.0 75.0
+    #|1.0  0.3333333333333333 0  0 0  0 0  0.3333333333333333 0
+  let net = unwrap_network(@moonbit-touchstone.parse_touchstone_auto(v11_two))
+  assert_eq(net.version, @moonbit-touchstone.TouchstoneVersion::V1_1)
+  assert_eq(net.reference_impedances, [50.0, 75.0])
+  match net.input_impedance_at(0, port=0) {
+    Ok(z) => assert_complex_close(z, c(100.0, 0.0), 1.0e-9)
+    Err(message) => fail(message)
+  }
+  match net.input_impedance_at(0, port=1) {
+    Ok(z) => assert_complex_close(z, c(150.0, 0.0), 1.0e-9)
+    Err(message) => fail(message)
+  }
+  // Round-trips into Touchstone 2.0/2.1 [Reference].
+  let v2 = net.to_touchstone_v2()
+  assert_true(v2.contains("[Reference] 50 75\n"), msg=v2)
+  let back = unwrap_network(@moonbit-touchstone.parse_s2p(v2))
+  assert_eq(back.reference_impedances, [50.0, 75.0])
+  // Touchstone 1.1 requires R n1 ... np at the end of the option line.
+  assert_true(
+    @moonbit-touchstone.parse_s2p(
+      "# S R 50 75 GHz RI\n1.0  0 0  0 0  0 0  0 0\n",
+    )
+    is Err(_),
+  )
+  // Wrong number of per-port R values is rejected with line number.
+  match
+    @moonbit-touchstone.parse_s2p(
+      "# GHz S RI R 50 75 100\n1.0  0 0  0 0  0 0  0 0\n",
+    ) {
+    Ok(_) => fail("expected port-count mismatch error")
+    Err(message) => assert_true(message.contains("line 1"), msg=message)
+  }
+  // Touchstone 2.0/2.1 forbids per-port option-line R (must use [Reference]).
+  let v21_bad_opt =
+    #|[Version] 2.1
+    #|# GHz S RI R 50 75
+    #|[Number of Ports] 2
+    #|[Network Data]
+    #|1.0  0 0  0 0  0 0  0 0
+    #|[End]
+  match @moonbit-touchstone.parse_s2p(v21_bad_opt) {
+    Ok(_) => fail("expected error for per-port R on v2.1 option line")
+    Err(message) =>
+      assert_true(
+        message.contains("line 2") && message.contains("[Reference]"),
+        msg=message,
+      )
+  }
+}
+
+///|
+test "Touchstone [Begin Information] metadata round-trips and unknown header keywords are skipped" {
+  let text =
+    #|[Version] 2.1
+    #|# GHz S RI R 50
+    #|[Number of Ports] 2
+    #|[Number of Frequencies] 1
+    #|[Vendor Extension] custom_tag 42
+    #|continued_vendor_payload
+    #|[Begin Information]
+    #|measured on VNA channel 1
+    #|Author: Lab Team
+    #|Calibration = SOLT
+    #|[Date] 2026-12-30
+    #|[Notes]
+    #|Room temp 25 C
+    #|Port power -10 dBm
+    #|[End Information]
+    #|[Network Data]
+    #|1.0  0.1 0  0.9 0  0.8 0  0.2 0
+    #|[End]
+  let net = unwrap_network(@moonbit-touchstone.parse_touchstone_auto(text))
+  assert_eq(net.version, @moonbit-touchstone.TouchstoneVersion::V2_1)
+  assert_eq(net.information.length(), 5)
+  assert_eq(net.information[0], ("", "measured on VNA channel 1"))
+  assert_eq(net.information_get("author"), Some("Lab Team"))
+  assert_eq(net.information_get("CALIBRATION"), Some("SOLT"))
+  assert_eq(net.information_get("Date"), Some("2026-12-30"))
+  assert_eq(
+    net.information_get("Notes"),
+    Some("Room temp 25 C\nPort power -10 dBm"),
+  )
+  assert_eq(net.information_get("missing"), None)
+  // Round-trip via v2 writer preserves all information metadata verbatim.
+  let written = match net.to_touchstone_v2_checked() {
+    Ok(s) => s
+    Err(message) => fail(message)
+  }
+  assert_true(written.contains("[Begin Information]\n"), msg=written)
+  assert_true(written.contains("[Date] 2026-12-30\n"), msg=written)
+  assert_true(written.contains("[End Information]\n"), msg=written)
+  let back = unwrap_network(@moonbit-touchstone.parse_touchstone_auto(written))
+  assert_eq(back.information, net.information)
+  assert_complex_close(back.param_at(0, 1, 0).unwrap(), c(0.9, 0.0), 1.0e-12)
+  // Unknown keyword in v2.0 header is also skipped cleanly.
+  let v20_unknown =
+    #|[Version] 2.0
+    #|# GHz S RI R 50
+    #|[Number of Ports] 1
+    #|[Wavelength] 3
+    #|[Network Data]
+    #|1.0 0.25 0
+    #|[End]
+  let net20 = unwrap_network(@moonbit-touchstone.parse_s1p(v20_unknown))
+  assert_complex_close(net20.param_at(0, 0, 0).unwrap(), c(0.25, 0.0), 1.0e-12)
+  // Unknown keyword inside [Network Data] still fails with a line number.
+  let unknown_in_data =
+    #|[Version] 2.1
+    #|# GHz S RI R 50
+    #|[Number of Ports] 1
+    #|[Network Data]
+    #|[Unknown Section] foo
+    #|1.0 0.25 0
+    #|[End]
+  match @moonbit-touchstone.parse_s1p(unknown_in_data) {
+    Ok(_) => fail("expected error for unknown keyword inside [Network Data]")
+    Err(message) => assert_true(message.contains("line 5"), msg=message)
+  }
+  // Unclosed [Begin Information] returns an error citing the opening line.
+  let unclosed_info =
+    #|[Version] 2.1
+    #|# GHz S RI R 50
+    #|[Number of Ports] 1
+    #|[Begin Information]
+    #|[Date] 2026-12-30
+    #|[Network Data]
+    #|1.0 0.25 0
+    #|[End]
+  match @moonbit-touchstone.parse_s1p(unclosed_info) {
+    Ok(_) => fail("expected unclosed [Begin Information] error")
+    Err(message) =>
+      assert_true(
+        message.contains("unclosed [Begin Information]") &&
+        message.contains("line 4"),
+        msg=message,
+      )
+  }
+}
+
+///|
+test "Touchstone [Mixed-Mode Order] parses, converts with mixed_mode, and round-trips" {
+  let d = fn(a, b) {
+    @moonbit-touchstone.MixedModeDescriptor::Differential(a, b)
+  }
+  let cm = fn(a, b) { @moonbit-touchstone.MixedModeDescriptor::Common(a, b) }
+  let se = fn(a) { @moonbit-touchstone.MixedModeDescriptor::SingleEnded(a) }
+  // 4-port hybrid coupler converted to non-default pairing [D1,3, C1,3, D2,4, C2,4].
+  let coupler = unwrap_network(
+    @moonbit-touchstone.parse_s4p(four_port_coupler_text()),
+  )
+  let order4 = [d(1, 3), cm(1, 3), d(2, 4), cm(2, 4)]
+  let mm4 = match coupler.to_mixed_mode(order4) {
+    Ok(v) => v
+    Err(message) => fail(message)
+  }
+  assert_true(mm4.is_mixed_mode())
+  assert_eq(mm4.mixed_mode_order, order4)
+  // Write v2.1 with [Mixed-Mode Order], parse back, and verify round-trip.
+  let v21 = match
+    mm4.to_touchstone_v2_checked(
+      version=@moonbit-touchstone.TouchstoneVersion::V2_1,
+    ) {
+    Ok(s) => s
+    Err(message) => fail(message)
+  }
+  assert_true(v21.contains("[Mixed-Mode Order] D1,3 C1,3 D2,4 C2,4\n"), msg=v21)
+  let reparsed = unwrap_network(@moonbit-touchstone.parse_touchstone_auto(v21))
+  assert_true(reparsed.is_mixed_mode())
+  assert_eq(reparsed.mixed_mode_order, order4)
+  // Recovering single-ended S matches the original coupler to < 1e-12.
+  let back_se = match reparsed.to_single_ended() {
+    Ok(v) => v
+    Err(message) => fail(message)
+  }
+  assert_true(!back_se.is_mixed_mode())
+  assert_coupler_matrix(back_se, 1.0e-12)
+  // mixed_mode_at on an already-mixed-mode network extracts blocks directly
+  // without double-transforming: compare standard [D1,2, D3,4, C1,2, C3,4].
+  let std_order = [d(1, 2), d(3, 4), cm(1, 2), cm(3, 4)]
+  let mm_std = match coupler.to_mixed_mode(std_order) {
+    Ok(v) => v
+    Err(message) => fail(message)
+  }
+  let from_se = match coupler.mixed_mode_at(0) {
+    Ok(v) => v
+    Err(message) => fail(message)
+  }
+  let from_mm = match mm_std.mixed_mode_at(0) {
+    Ok(v) => v
+    Err(message) => fail(message)
+  }
+  assert_block_close(from_mm.sdd, from_se.sdd, 1.0e-12)
+  assert_block_close(from_mm.sdc, from_se.sdc, 1.0e-12)
+  assert_block_close(from_mm.scd, from_se.scd, 1.0e-12)
+  assert_block_close(from_mm.scc, from_se.scc, 1.0e-12)
+  // Permuted mixed-mode order [D1,2, C1,2, D3,4, C3,4] yields the same blocks.
+  let perm_order = [d(1, 2), cm(1, 2), d(3, 4), cm(3, 4)]
+  let mm_perm = match coupler.to_mixed_mode(perm_order) {
+    Ok(v) => v
+    Err(message) => fail(message)
+  }
+  let from_perm = match mm_perm.mixed_mode_at(0) {
+    Ok(v) => v
+    Err(message) => fail(message)
+  }
+  assert_block_close(from_perm.sdd, from_se.sdd, 1.0e-12)
+  assert_block_close(from_perm.sdc, from_se.sdc, 1.0e-12)
+  assert_block_close(from_perm.scd, from_se.scd, 1.0e-12)
+  assert_block_close(from_perm.scc, from_se.scc, 1.0e-12)
+  // Generalized 3-port mixed-mode [D1,2, S3, C1,2] S/Y/Z consistency on a
+  // non-singular complex 3-port network (also checks Y_mm * Z_mm = I).
+  let lossy3_text =
+    #|[Version] 2.1
+    #|# GHz S RI R 50
+    #|[Number of Ports] 3
+    #|[Number of Frequencies] 1
+    #|[Reference] 50 50 50
+    #|[Network Data]
+    #|1.0  0.1 0.05  0.4 -0.1  0.3 0.02
+    #|     0.4 -0.1  0.1 0.05  0.2 -0.05
+    #|     0.3 0.02  0.2 -0.05 0.15 -0.08
+    #|[End]
+  let lossy3 = unwrap_network(@moonbit-touchstone.parse_s3p(lossy3_text))
+  let order3 = [d(1, 2), se(3), cm(1, 2)]
+  let s_mm3 = match lossy3.to_mixed_mode(order3) {
+    Ok(v) => v
+    Err(message) => fail(message)
+  }
+  let z_mm3_via_se = match unwrap_network(lossy3.to_z()).to_mixed_mode(order3) {
+    Ok(v) => v
+    Err(message) => fail(message)
+  }
+  let z_mm3_direct = unwrap_network(s_mm3.to_z())
+  for r in 0..<3 {
+    for col in 0..<3 {
+      assert_complex_close(
+        z_mm3_direct.param_at(0, r, col).unwrap(),
+        z_mm3_via_se.param_at(0, r, col).unwrap(),
+        1.0e-9,
+      )
+    }
+  }
+  let y_mm3 = unwrap_network(s_mm3.to_y())
+  // Verify Touchstone 2.1 Appendix A identity: Y_mm * Z_mm = I.
+  let ym = y_mm3.matrix_at(0).unwrap()
+  let zm = z_mm3_direct.matrix_at(0).unwrap()
+  for r in 0..<3 {
+    for col in 0..<3 {
+      let mut prod = c(0.0, 0.0)
+      for k in 0..<3 {
+        prod = prod + ym[r][k] * zm[k][col]
+      }
+      let expected = if r == col { c(1.0, 0.0) } else { c(0.0, 0.0) }
+      assert_complex_close(prod, expected, 1.0e-9)
+    }
+  }
+  let back_s3 = unwrap_network(y_mm3.to_s())
+  for r in 0..<3 {
+    for col in 0..<3 {
+      assert_complex_close(
+        back_s3.param_at(0, r, col).unwrap(),
+        s_mm3.param_at(0, r, col).unwrap(),
+        1.0e-9,
+      )
+    }
+  }
+  // Matrix-level generalized API round-trips cleanly.
+  let s3_mat = lossy3.matrix_at(0).unwrap()
+  let mm3_mat = match
+    @moonbit-touchstone.s_to_mixed_mode_ordered(s3_mat, order3) {
+    Ok(v) => v
+    Err(message) => fail(message)
+  }
+  let se3_mat = match
+    @moonbit-touchstone.mixed_mode_ordered_to_s(mm3_mat, order3) {
+    Ok(v) => v
+    Err(message) => fail(message)
+  }
+  for r in 0..<3 {
+    for col in 0..<3 {
+      assert_complex_close(se3_mat[r][col], s3_mat[r][col], 1.0e-12)
+    }
+  }
+  // Multi-line [Mixed-Mode Order] + 6-port Y-parameter file (Touchstone 2.1 Example 17).
+  let ex17 =
+    #|[Version] 2.1
+    #|# MHz Y RI R 50
+    #|[Number of Ports] 6
+    #|[Number of Frequencies] 1
+    #|[Reference] 50 75 75 50 0.01 0.01
+    #|[Mixed-Mode Order]
+    #|D2,3 D6,5
+    #|C2,3 C6,5 S4 S1
+    #|[Network Data]
+    #|5.00 8.0  9.0  2.0  -1.0  3.0 -2.0  1.0  3.0  1.0  0.1  0.2 -0.2
+    #|     2.0 -1.0  7.0   7.0  1.8 -2.0 -1.0 -1.0 -0.5  0.5  0.2 -0.1
+    #|     3.0 -2.0  1.8  -2.0  5.8  6.0  1.2  0.8  0.9  0.7  0.3 -0.5
+    #|     1.0  3.0 -1.0  -1.0  1.2  0.8  6.3  8.0  2.0 -0.5  1.5  0.6
+    #|     1.0  0.1 -0.5   0.5  0.9  0.7  2.0 -0.5  4.7 -6.0 -1.0  2.0
+    #|     0.2 -0.2  0.2  -0.1  0.3 -0.5  1.5  0.6 -1.0  2.0  5.5 -7.0
+    #|[End]
+  let net6 = unwrap_network(@moonbit-touchstone.parse_touchstone_auto(ex17))
+  assert_eq(net6.ports, 6)
+  assert_eq(net6.kind, @moonbit-touchstone.ParamKind::Y)
+  assert_eq(net6.reference_impedances, [50.0, 75.0, 75.0, 50.0, 0.01, 0.01])
+  assert_eq(net6.mixed_mode_order, [
+    d(2, 3),
+    d(6, 5),
+    cm(2, 3),
+    cm(6, 5),
+    se(4),
+    se(1),
+  ])
+  let se6 = unwrap_network(net6.to_single_ended())
+  let mm6_again = unwrap_network(se6.to_mixed_mode(net6.mixed_mode_order))
+  for r in 0..<6 {
+    for col in 0..<6 {
+      assert_complex_close(
+        mm6_again.param_at(0, r, col).unwrap(),
+        net6.param_at(0, r, col).unwrap(),
+        1.0e-12,
+      )
+    }
+  }
+  // Single-ended-only operations reject mixed-mode networks clearly.
+  assert_true(mm4.renormalize(75.0) is Err(_))
+  assert_true(mm4.select_ports([0, 1]) is Err(_))
+  // Invalid [Mixed-Mode Order] cases produce line-numbered errors.
+  let bad_pair =
+    #|[Version] 2.1
+    #|# GHz S RI R 50
+    #|[Number of Ports] 2
+    #|[Mixed-Mode Order] D1,2 S2
+    #|[Network Data]
+    #|1.0 0 0 0 0 0 0 0 0
+    #|[End]
+  assert_true(@moonbit-touchstone.parse_s2p(bad_pair) is Err(_))
+  let bad_ref_pair =
+    #|[Version] 2.1
+    #|# GHz S RI R 50
+    #|[Number of Ports] 2
+    #|[Reference] 50 75
+    #|[Mixed-Mode Order] D1,2 C1,2
+    #|[Network Data]
+    #|1.0 0 0 0 0 0 0 0 0
+    #|[End]
+  match @moonbit-touchstone.parse_s2p(bad_ref_pair) {
+    Ok(_) => fail("expected mismatched pair reference error")
+    Err(message) =>
+      assert_true(
+        message.contains("line 5") && message.contains("equal reference"),
+        msg=message,
+      )
+  }
+  let bad_h_mm =
+    #|[Version] 2.1
+    #|# GHz H RI R 50
+    #|[Number of Ports] 2
+    #|[Mixed-Mode Order] D1,2 C1,2
+    #|[Network Data]
+    #|1.0 0 0 0 0 0 0 0 0
+    #|[End]
+  assert_true(@moonbit-touchstone.parse_s2p(bad_h_mm) is Err(_))
+}
+
+///|
+test "Touchstone per-port [Reference] multi-line round-trip, complex rejection, and checked writer" {
+  // Multi-line [Reference] (IBIS Touchstone 2.1 Examples 4 & 7).
+  let multiline_ref =
+    #|[Version] 2.1
+    #|# GHz S RI R 50
+    #|[Number of Ports] 4
+    #|[Reference]
+    #|50 75
+    #|0.01 100
+    #|[Number of Frequencies] 1
+    #|[Matrix Format] Lower
+    #|[Network Data]
+    #|1.0  0.1 0
+    #|     0.2 0  0.3 0
+    #|     0.0 0  0.0 0  0.4 0
+    #|     0.0 0  0.0 0  0.0 0  0.5 0
+    #|[End]
+  let net = unwrap_network(
+    @moonbit-touchstone.parse_touchstone_auto(multiline_ref),
+  )
+  assert_eq(net.reference_impedances, [50.0, 75.0, 0.01, 100.0])
+  assert_true(!net.has_uniform_reference())
+  let written = match
+    net.to_touchstone_v2_checked(
+      matrix_format=@moonbit-touchstone.MatrixFormat::Lower,
+    ) {
+    Ok(s) => s
+    Err(message) => fail(message)
+  }
+  assert_true(written.contains("[Reference] 50 75 0.01 100\n"), msg=written)
+  let back = unwrap_network(@moonbit-touchstone.parse_touchstone_auto(written))
+  assert_eq(back.reference_impedances, [50.0, 75.0, 0.01, 100.0])
+  // Complex [Reference] values are rejected per Touchstone 2.0/2.1 spec.
+  let complex_pair =
+    #|[Version] 2.1
+    #|# GHz S RI R 50
+    #|[Number of Ports] 2
+    #|[Reference] 50 0 75 -10
+    #|[Network Data]
+    #|1.0 0 0 0 0 0 0 0 0
+    #|[End]
+  match @moonbit-touchstone.parse_s2p(complex_pair) {
+    Ok(_) => fail("expected complex [Reference] error")
+    Err(message) =>
+      assert_true(
+        message.contains("line 4") && message.contains("complex"),
+        msg=message,
+      )
+  }
+  let complex_literal =
+    #|[Version] 2.1
+    #|# GHz S RI R 50
+    #|[Number of Ports] 2
+    #|[Reference] 50+10j 75
+    #|[Network Data]
+    #|1.0 0 0 0 0 0 0 0 0
+    #|[End]
+  match @moonbit-touchstone.parse_s2p(complex_literal) {
+    Ok(_) => fail("expected complex literal [Reference] error")
+    Err(message) =>
+      assert_true(
+        message.contains("line 4") && message.contains("complex"),
+        msg=message,
+      )
+  }
+  // Checked v2 writer rejects disallowed reference and metadata states.
+  let bad_neg_ref : @moonbit-touchstone.Network = {
+    ..net,
+    reference_impedances: [50.0, -75.0, 50.0, 50.0],
+  }
+  assert_true(bad_neg_ref.to_touchstone_v2_checked() is Err(_))
+  let bad_len_ref : @moonbit-touchstone.Network = {
+    ..net,
+    reference_impedances: [50.0, 75.0],
+  }
+  assert_true(bad_len_ref.to_touchstone_v2_checked() is Err(_))
+  let bad_ver = net.to_touchstone_v2_checked(
+    version=@moonbit-touchstone.TouchstoneVersion::V1_0,
+  )
+  assert_true(bad_ver is Err(_))
+  let bad_info : @moonbit-touchstone.Network = {
+    ..net,
+    information: [("Bad[Key]", "val")],
+  }
+  assert_true(bad_info.to_touchstone_v2_checked() is Err(_))
+}
+
+///|
+test "Touchstone strict validation reports line numbers for order, duplicates, and port/data mismatches" {
+  // 1. Keyword without [Version] (not allowed in 1.0/1.1).
+  match
+    @moonbit-touchstone.parse_s1p(
+      "# GHz S RI R 50\n[Number of Ports] 1\n1.0 0 0\n",
+    ) {
+    Ok(_) => fail("expected error for keyword without [Version]")
+    Err(message) => assert_true(message.contains("line 2"), msg=message)
+  }
+  // 2. [Version] after option line.
+  match
+    @moonbit-touchstone.parse_s1p(
+      "# GHz S RI R 50\n[Version] 2.1\n[Number of Ports] 1\n[Network Data]\n1.0 0 0\n[End]\n",
+    ) {
+    Ok(_) => fail("expected error for [Version] not first")
+    Err(message) => assert_true(message.contains("line 2"), msg=message)
+  }
+  // 3. Option line after [Number of Ports].
+  let opt_after_ports =
+    #|[Version] 2.1
+    #|[Number of Ports] 1
+    #|# GHz S RI R 50
+    #|[Network Data]
+    #|1.0 0 0
+    #|[End]
+  match @moonbit-touchstone.parse_s1p(opt_after_ports) {
+    Ok(_) => fail("expected error for [Number of Ports] before option line")
+    Err(message) => assert_true(message.contains("line 2"), msg=message)
+  }
+  // 4. Middle header keyword before [Number of Ports].
+  let ref_before_ports =
+    #|[Version] 2.1
+    #|# GHz S RI R 50
+    #|[Reference] 50
+    #|[Number of Ports] 1
+    #|[Network Data]
+    #|1.0 0 0
+    #|[End]
+  match @moonbit-touchstone.parse_s1p(ref_before_ports) {
+    Ok(_) => fail("expected error for [Reference] before [Number of Ports]")
+    Err(message) =>
+      assert_true(
+        message.contains("line 3") && message.contains("[Number of Ports]"),
+        msg=message,
+      )
+  }
+  // 5. Header keyword after [Network Data].
+  let ref_after_data =
+    #|[Version] 2.1
+    #|# GHz S RI R 50
+    #|[Number of Ports] 1
+    #|[Network Data]
+    #|1.0 0 0
+    #|[Reference] 75
+    #|[End]
+  match @moonbit-touchstone.parse_s1p(ref_after_data) {
+    Ok(_) => fail("expected error for [Reference] after [Network Data]")
+    Err(message) => assert_true(message.contains("line 6"), msg=message)
+  }
+  // 6. [Noise Data] before [Network Data].
+  let noise_before_net =
+    #|[Version] 2.1
+    #|# GHz S RI R 50
+    #|[Number of Ports] 2
+    #|[Number of Noise Frequencies] 1
+    #|[Noise Data]
+    #|1.0 1.5 0.3 45 9.0
+    #|[Network Data]
+    #|1.0 0 0 1 0 1 0 0 0
+    #|[End]
+  match @moonbit-touchstone.parse_s2p(noise_before_net) {
+    Ok(_) => fail("expected error for [Noise Data] before [Network Data]")
+    Err(message) => assert_true(message.contains("line 5"), msg=message)
+  }
+  // 7. Non-comment content after [End] (TSIRD 4.1).
+  let trailing_after_end =
+    #|[Version] 2.1
+    #|# GHz S RI R 50
+    #|[Number of Ports] 1
+    #|[Network Data]
+    #|1.0 0 0
+    #|[End]
+    #|2.0 0 0
+  match @moonbit-touchstone.parse_s1p(trailing_after_end) {
+    Ok(_) => fail("expected error for content after [End]")
+    Err(message) =>
+      assert_true(
+        message.contains("line 7") && message.contains("[End]"),
+        msg=message,
+      )
+  }
+  // 8. Duplicate keywords (Version, Ports, Reference, Matrix Format, Network Data).
+  let dup_ref =
+    #|[Version] 2.1
+    #|# GHz S RI R 50
+    #|[Number of Ports] 1
+    #|[Reference] 50
+    #|[Reference] 75
+    #|[Network Data]
+    #|1.0 0 0
+    #|[End]
+  match @moonbit-touchstone.parse_s1p(dup_ref) {
+    Ok(_) => fail("expected duplicate [Reference] error")
+    Err(message) =>
+      assert_true(
+        message.contains("line 5") && message.contains("duplicate"),
+        msg=message,
+      )
+  }
+  let dup_ports =
+    #|[Version] 2.1
+    #|# GHz S RI R 50
+    #|[Number of Ports] 1
+    #|[Number of Ports] 1
+    #|[Network Data]
+    #|1.0 0 0
+    #|[End]
+  match @moonbit-touchstone.parse_s1p(dup_ports) {
+    Ok(_) => fail("expected duplicate [Number of Ports] error")
+    Err(message) =>
+      assert_true(
+        message.contains("line 4") && message.contains("duplicate"),
+        msg=message,
+      )
+  }
+  let dup_version =
+    #|[Version] 2.1
+    #|[Version] 2.1
+    #|# GHz S RI R 50
+    #|[Number of Ports] 1
+    #|[Network Data]
+    #|1.0 0 0
+    #|[End]
+  match @moonbit-touchstone.parse_s1p(dup_version) {
+    Ok(_) => fail("expected duplicate [Version] error")
+    Err(message) =>
+      assert_true(
+        message.contains("line 2") && message.contains("duplicate"),
+        msg=message,
+      )
+  }
+  // 9. [Number of Ports] inconsistent with actual data width (2-port row in 1-port file).
+  let port_data_mismatch =
+    #|[Version] 2.1
+    #|# GHz S RI R 50
+    #|[Number of Ports] 1
+    #|[Network Data]
+    #|1.0  0.1 0  0.9 0  0.8 0  0.2 0
+    #|[End]
+  match @moonbit-touchstone.parse_touchstone_auto(port_data_mismatch) {
+    Ok(_) => fail("expected port/data width mismatch error")
+    Err(message) =>
+      assert_true(
+        message.contains("line 5") && message.contains("[Number of Ports]"),
+        msg=message,
+      )
+  }
+  // 10. [Number of Ports] 2 with 1-port lines and [Number of Frequencies] 3.
+  let freq_mismatch =
+    #|[Version] 2.1
+    #|# GHz S RI R 50
+    #|[Number of Ports] 2
+    #|[Number of Frequencies] 3
+    #|[Network Data]
+    #|1.0 0.1 0
+    #|2.0 0.2 0
+    #|3.0 0.3 0
+    #|[End]
+  match @moonbit-touchstone.parse_touchstone_auto(freq_mismatch) {
+    Ok(_) => fail("expected frequency count mismatch error")
+    Err(message) =>
+      assert_true(
+        message.contains("line 4") &&
+        message.contains("[Number of Frequencies]"),
+        msg=message,
+      )
+  }
+  // 11. Missing required [End] and [Number of Noise Frequencies] pairing.
+  let missing_end =
+    #|[Version] 2.1
+    #|# GHz S RI R 50
+    #|[Number of Ports] 1
+    #|[Network Data]
+    #|1.0 0 0
+  assert_true(@moonbit-touchstone.parse_s1p(missing_end) is Err(_))
+  let noise_without_count =
+    #|[Version] 2.1
+    #|# GHz S RI R 50
+    #|[Number of Ports] 2
+    #|[Network Data]
+    #|1.0 0 0 1 0 1 0 0 0
+    #|[Noise Data]
+    #|1.0 1.5 0.3 45 9.0
+    #|[End]
+  match @moonbit-touchstone.parse_s2p(noise_without_count) {
+    Ok(_) => fail("expected error for [Noise Data] without count header")
+    Err(message) => assert_true(message.contains("line 6"), msg=message)
+  }
+  // 12. Noise keywords rejected on non-2-port files.
+  let noise_on_1port =
+    #|[Version] 2.1
+    #|# GHz S RI R 50
+    #|[Number of Ports] 1
+    #|[Number of Noise Frequencies] 1
+    #|[Network Data]
+    #|1.0 0 0
+    #|[Noise Data]
+    #|1.0 1.5 0.3 45 9.0
+    #|[End]
+  match @moonbit-touchstone.parse_s1p(noise_on_1port) {
+    Ok(_) => fail("expected 2-port only error for noise")
+    Err(message) => assert_true(message.contains("line 4"), msg=message)
+  }
+  // 13. Additional duplicates, [End] before [Network Data], zero counts, complex R.
+  let end_before_data =
+    #|[Version] 2.1
+    #|# GHz S RI R 50
+    #|[Number of Ports] 1
+    #|[End]
+    #|[Network Data]
+    #|1.0 0 0
+  match @moonbit-touchstone.parse_s1p(end_before_data) {
+    Ok(_) => fail("expected error for [End] before [Network Data]")
+    Err(message) => assert_true(message.contains("line 4"), msg=message)
+  }
+  let dup_matrix_fmt =
+    #|[Version] 2.1
+    #|# GHz S RI R 50
+    #|[Number of Ports] 1
+    #|[Matrix Format] Full
+    #|[Matrix Format] Full
+    #|[Network Data]
+    #|1.0 0 0
+    #|[End]
+  match @moonbit-touchstone.parse_s1p(dup_matrix_fmt) {
+    Ok(_) => fail("expected duplicate [Matrix Format] error")
+    Err(message) =>
+      assert_true(
+        message.contains("line 5") && message.contains("duplicate"),
+        msg=message,
+      )
+  }
+  let zero_freq =
+    #|[Version] 2.1
+    #|# GHz S RI R 50
+    #|[Number of Ports] 1
+    #|[Number of Frequencies] 0
+    #|[Network Data]
+    #|1.0 0 0
+    #|[End]
+  match @moonbit-touchstone.parse_s1p(zero_freq) {
+    Ok(_) => fail("expected invalid zero [Number of Frequencies]")
+    Err(message) => assert_true(message.contains("line 4"), msg=message)
+  }
+  match @moonbit-touchstone.parse_s1p("# GHz S RI R 50+10j\n1.0 0 0\n") {
+    Ok(_) => fail("expected complex option-line R error")
+    Err(message) =>
+      assert_true(
+        message.contains("line 1") && message.contains("complex"),
+        msg=message,
+      )
+  }
+  match @moonbit-touchstone.parse_s1p("# GHz S RI R 50 R 75\n1.0 0 0\n") {
+    Ok(_) => fail("expected duplicate R error")
+    Err(message) =>
+      assert_true(
+        message.contains("line 1") && message.contains("duplicate"),
+        msg=message,
+      )
+  }
 }

@@ -27,8 +27,12 @@
 | `DataFormat` | Touchstone 数据格式 `RI` / `MA` / `DB` |
 | `MatrixFormat` | Touchstone 2.0 矩阵存储格式 `Full` / `Lower` / `Upper`，`name()` 返回 `"Full"` 等 |
 | `FreqUnit` | `Hz` / `KHz` / `MHz` / `GHz`，`name()` 与 `scale()`（每单位多少 Hz） |
-| `Network { ports, z0, kind, freqs, matrices, noise, reference_impedances }` | 扫频数据集；`freqs` 单位 Hz，`matrices[i]` 为行主序参数矩阵（2 端口即 `[[S11, S12], [S21, S22]]`）；`noise` 为 Touchstone 2.0 噪声参数（无则为空）；`reference_impedances` 为每端口参考阻抗（无 `[Reference]` 时各端口等于 `z0`） |
+| `TouchstoneVersion` | Touchstone 规范版本 `V1_0` / `V1_1` / `V2_0` / `V2_1`，`name()` 返回 `"1.0"` / `"1.1"` / `"2.0"` / `"2.1"` |
+| `MixedModeDescriptor` | Touchstone 2.0/2.1 `[Mixed-Mode Order]` 端口描述符：`SingleEnded(p)`（`S<p>`）、`Differential(p1, p2)`（`D<p1>,<p2>`）、`Common(p1, p2)`（`C<p1>,<p2>`），1 基端口编号，`name()` 返回规范文本 |
+| `Network { ports, z0, kind, freqs, matrices, noise, reference_impedances, version, information, mixed_mode_order }` | 扫频数据集；`freqs` 单位 Hz，`matrices[i]` 为行主序参数矩阵（2 端口即 `[[S11, S12], [S21, S22]]`）；`noise` 为噪声参数（无则为空）；`reference_impedances` 为每端口正实参考阻抗（无 `[Reference]` 时各端口等于 `z0`）；`version` 为解析得到的规范版本；`information` 为 `[Begin Information]`/`[End Information]` 键值对列表；`mixed_mode_order` 为 `[Mixed-Mode Order]` 描述符列表（单端网络为空） |
 | `Network::has_uniform_reference()` | 所有端口参考阻抗是否相同；不同时依赖单一参考阻抗的转换/级联/重归一化/去嵌入/混合模式操作会返回错误 |
+| `Network::is_mixed_mode()` | 网络是否保存混合模式矩阵（`mixed_mode_order` 非空） |
+| `Network::information_get(key)` | 在 `information` 中按大小写不敏感查找首个匹配 `key` 的值，未找到返回 `None` |
 | `NoiseParams { freq, nf_min_db, gamma_opt, rn_normalized }` | 2 端口噪声参数单行：噪声频率 Hz、最小噪声系数 dB、最优源反射系数、归一化等效噪声电阻 `Rn/z0`（v1.0 文件直接为归一化值，v2.0 `[Noise Data]` 按物理 Ω 读入并除以 `z0`） |
 | `Stability { k, delta_abs, mu, unconditionally_stable }` | 放大器稳定性指标，见下 |
 | `BandMetric { worst_value_db, worst_freq_hz, passed }` | 频带内单个指标的最差值（RL 为最小值、IL 为最大值）、最差点频率与是否达标 |
@@ -52,21 +56,40 @@
 `!` 注释、跨行续行、Fortran `D` 指数。数据排布：1 端口读 `S11`；
 2 端口按规范特殊顺序 `11 21 12 22` 读入；3 端口及以上 Full 格式按 N×N 矩阵
 行主序 `S11 S12 ... S1N S21 ... SNN` 跨行续写读入。
-Touchstone 1.0 规范下 `Y`/`Z`/`H`/`G` 按 `R` 归一化存储（`Z_file = Z/R`、
+Touchstone 1.0/1.1 规范下 `Y`/`Z`/`H`/`G` 按 `R` 归一化存储（`Z_file = Z/R`、
 `Y_file = Y*R`、`H11_file = H11/R`、`H22_file = H22*R`、`G11_file = G11*R`、
-`G22_file = G22/R`），解析器自动还原为物理单位（Ω/S）；2 端口 v1.0 文件末尾
+`G22_file = G22/R`），解析器自动还原为物理单位（Ω/S）；2 端口 v1.0/1.1 文件末尾
 频率不再递增（`f <= prev_f`）时自动切入噪声段（5 数一行，归一化 `Rn/R`）。
+支持 IBIS Touchstone 2.1 规范（TSIRD 5.1）定义的 **Touchstone 1.1** 选项行
+每端口参考电阻 `# <unit> <param> <format> R <n1> ... <np>`（须位于选项行末尾、
+个数等于端口数且均为正实数，标记为 `TouchstoneVersion::V1_1`；2.0/2.1 文件选项行
+仅允许单值 `R`，每端口阻抗须改用 `[Reference]`）。
 
-Touchstone 2.0 关键字行（支持 N 端口，含 `[Number of Ports] > 2` 的 `[Network Data]`）：
-`[Version]`、`[Number of Ports]`、
-`[Number of Frequencies]`、`[Number of Noise Frequencies]`、`[Reference]`
-（每端口一个实数阻抗，或虚部为 0 的实部/虚部对，非零虚部报错；各端口可取不同的正实数，保存到 `Network.reference_impedances`，`z0` 取端口 1 的值，覆盖选项行的 `R` 值）、
-`[Matrix Format]`（`Full` / `Lower` / `Upper`）、`[Two-Port Data Order]`（`21_12` / `12_21`，仅 2 端口）、
-`[Network Data]`（v2.0 下 `Y`/`Z`/`H`/`G` 保持物理单位不缩放）、`[Noise Data]`
-（解析为 `Network.noise`：v2.0 规范中第 5 列为物理 Ω 的 `Rn`，解析时除以 `z0`
-归一化存入 `rn_normalized`）、`[Begin Information]` /
-`[End Information]`（跳过）、`[End]`。声明的端口数与频点数会与实际数据核对，
-不一致返回带行号的错误。
+Touchstone 2.0 与 2.1 关键字行（支持 N 端口，含 `[Number of Ports] > 2` 的
+`[Network Data]`；依 IBIS 2.1 规范，`[Version] 2.1` 与 `[Version] 2.0` 语法一致）：
+- **必须顺序**：`[Version]`（`2.0` 或 `2.1`，须为首个非注释行）→ `#` 选项行 →
+  `[Number of Ports]` → 其余头部关键字（顺序任意，须位于 `[Number of Ports]`
+  之后、`[Network Data]` 之前）→ `[Network Data]` → 可选 `[Noise Data]` →
+  `[End]`（TSIRD 4.1：`[End]` 之后禁止出现非注释内容）。
+- **头部关键字**：`[Number of Frequencies]`、`[Number of Noise Frequencies]`
+  （仅 2 端口，须与 `[Noise Data]` 成对出现）、`[Reference]`（支持单行与多行续行；
+  每端口一个正实数阻抗，或兼容虚部为 0 的实部/虚部对；依 IBIS Touchstone 2.0/2.1
+  规范不支持复数/虚部参考阻抗，非零虚部对或 `50+10j` 类复数字面量返回带行号错误；
+  各端口可取不同正实数并保存到 `Network.reference_impedances`，`z0` 取端口 1 的值，
+  覆盖选项行 `R`）、`[Matrix Format]`（`Full` / `Lower` / `Upper`）、
+  `[Two-Port Data Order]`（`21_12` / `12_21`，仅 2 端口）、`[Mixed-Mode Order]`
+  （支持单行与多行 `S<p>` / `D<p1>,<p2>` / `C<p1>,<p2>` 描述符，仅限 S/Y/Z 参数，
+  要求全端口覆盖、D/C 成对且同对端口参考阻抗相等）、`[Begin Information]` /
+  `[End Information]`（解析保留为 `Network.information` 键值对，支持规范
+  `[Key] value` 单/多行、`Key: Value` / `Key = Value` 与自由文本行，未闭合报错）。
+- **未知关键字策略**：位于 `[Version]` 与 `[Network Data]` 之间的未知头部关键字行
+  （及其到下一关键字前的续行）按前向兼容策略**跳过**，不导致解析整体失败
+  （标准化的可扩展元数据请放入 `[Begin Information]` 段，会被完整保留与往返）；
+  `[Network Data]` 或 `[Noise Data]` 段内的未知关键字、缺少 `]` 的畸形关键字、
+  重复标准关键字、关键字顺序错误、以及 `[Number of Ports]` / `[Number of Frequencies]`
+  与实际数据行宽或点数不一致均返回带 1 基行号的 `Err`。
+- **数据段**：`[Network Data]` 下 `Y`/`Z`/`H`/`G` 保持物理单位不缩放；`[Noise Data]`
+  仅限 2 端口，第 5 列为物理 Ω 的 `Rn`，解析时除以 `z0` 归一化存入 `rn_normalized`。
 
 矩阵格式：`Full` 为完整矩阵（2 端口保持 `11 21 12 22` 特殊顺序）；
 `Lower` 仅存下三角（含对角线，按行 `S11; S21 S22; S31 S32 S33; ...`）；
@@ -92,15 +115,22 @@ Touchstone 2.0 关键字行（支持 N 端口，含 `[Number of Ports] > 2` 的 
   归一化写出，2 端口网络含噪声数据时附加 v1.0 尾行噪声数据（归一化 `Rn/R`），
   与解析器往返一致。DB 格式下零模值写为 `-300` dB。
 - `Network::to_touchstone_v2(format~=RI, unit~=GHz, matrix_format~=Full)`：
-  写出 Touchstone 2.0 文本，包含 `[Version] 2.0`、选项行、`[Number of Ports]`、
-  `[Number of Frequencies]`、仅 2 端口且有噪声时输出的 `[Number of Noise Frequencies]`、
-  `[Reference]`（每端口参考阻抗，保留 `Network.reference_impedances` 中的每端口值）、
+  写出 Touchstone 2.0/2.1 文本：当 `self.version == V2_1` 时写出 `[Version] 2.1`，
+  其余默认写出 `[Version] 2.0`（保持 2.0/1.0 路径行为不变）。按规范顺序输出
+  `[Version]`、选项行、`[Number of Ports]`、`[Number of Frequencies]`、
+  仅单端 2 端口且有噪声时的 `[Number of Noise Frequencies]`、完整每端口 `[Reference]`
+  （保留 `Network.reference_impedances` 中的各端口正实阻抗）、
   `[Matrix Format] {Full|Lower|Upper}`、2 端口 `Full` 格式的 `[Two-Port Data Order] 21_12`、
+  可选 `[Mixed-Mode Order]`、可选 `[Begin Information]` / `[End Information]`、
   `[Network Data]`（`Y`/`Z`/`H`/`G` 保持物理单位；Full：2 端口 `11 21 12 22` 特殊顺序、
   3+ 端口行主序；Lower/Upper：按行三角包含对角线，适用于对称矩阵，省略另一半）、
-  可选的 `[Noise Data]`（频率、NFmin dB、|Γopt|、∠Γopt 度、物理 Ω 的 `Rn`）和 `[End]`；
-  支持 N 端口（`[Number of Ports] > 2`）数据往返，可被 `parse_s1p` / `parse_s2p` /
-  `parse_s3p` / `parse_s4p` / `parse_touchstone(text, ports)` 读回，包括三角矩阵、噪声参数和每端口参考阻抗。
+  可选 `[Noise Data]`（物理 Ω 的 `Rn`）和 `[End]`；可被解析器无损往返读回。
+- `Network::to_touchstone_v2_checked(format~=RI, unit~=GHz, matrix_format~=Full, version?)`：
+  返回 `Result[String, String]` 的校验版 v2.0/2.1 写出函数。可显式指定 `version`
+  （`V2_0` 或 `V2_1`，传 `V1_0`/`V1_1` 报错），写出前严格校验端口数、频点/矩阵维度、
+  正有限 `z0` 与每端口 `reference_impedances` 长度和正值（不支持复数参考阻抗）、
+  `[Mixed-Mode Order]` 配对与同对等参考阻抗、以及 `[Begin Information]` 键与结构合法性，
+  不允许的情形返回明确错误。
 
 ## 数据访问（network.mbt）
 
@@ -145,7 +175,7 @@ Touchstone 2.0 关键字行（支持 N 端口，含 `[Number of Ports] > 2` 的 
   `Network::is_passive` 检查所有频点。
 - 非方阵/ragged/空/非有限矩阵均返回明确错误而不是 panic。
 
-## 混合模式 S 参数（mixed_mode.mbt）
+## 混合模式 S/Y/Z 参数（mixed_mode.mbt）
 
 - `s_to_mixed_mode(s4)`：将 4 端口单端 S 矩阵（按端口对 1,2 和 3,4）
   归一化变换为 `MixedModeS`，返回 `sdd`（差模→差模）、`sdc`（共模→差模）、
@@ -155,8 +185,20 @@ Touchstone 2.0 关键字行（支持 N 端口，含 `[Number of Ports] > 2` 的 
 - `MixedModeS::to_matrix()`：按 `[D1, D2, C1, C2]` 顺序组装 4×4 混合模式矩阵；
   块形状错误返回错误。
 - `mixed_mode_to_s(mixed)`：逆变换 `S = T^T S_mm T`，返回 4×4 单端 S 矩阵。
-- `Network::mixed_mode_at(index)`：4 端口网络的单个频点转混合模式块；
-  非 4 端口或越界返回错误，非 S 参数先转 S。
+- `s_to_mixed_mode_ordered(s, order)` / `mixed_mode_ordered_to_s(mm, order)`：
+  按任意合法 `[Mixed-Mode Order]`（`Array[MixedModeDescriptor]`，含单端端口与多差分对）
+  对任意 N×N 单端/混合模式 S 矩阵执行正逆变换。
+- `Network::to_mixed_mode(order)`：将单端（或已为混合模式的）S/Y/Z 网络按 Touchstone 2.1
+  附录 A 变换至指定 `order`（保留 `mixed_mode_order`，S 参数校验同对端口参考阻抗相等；
+  Y 使用电流矩阵 `T_I`、Z 使用电压矩阵 `T_V`；丢弃噪声数据，H/G 报错）。
+- `Network::to_single_ended()`：将混合模式 S/Y/Z 网络按 Touchstone 2.1 附录 A 逆变换回
+  标准单端端口序 `1..N`（清空 `mixed_mode_order`）；已是单端网络则原样返回。
+- `Network::mixed_mode_at(index)`：4 端口网络单个频点取 `MixedModeS` 块：
+  单端 4 端口按 (1,2)/(3,4) 转换；已含两对差/共模 `mixed_mode_order` 的混合模式 4 端口
+  直接按描述符位置提取 `sdd`/`sdc`/`scd`/`scc` 块，避免重复变换。
+- `Network::to_kind` 在混合模式网络上自动经单端转换 S/Y/Z 并回到原 `mixed_mode_order`
+  （H/G 报错）；`cascade` / `renormalize` / `deembed_left` / `deembed_right` / `select_ports`
+  要求单端网络，对混合模式网络返回提示先调用 `to_single_ended()` 的明确错误。
 
 ## 去嵌入（deembed.mbt）
 

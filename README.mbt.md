@@ -14,23 +14,25 @@ MoonBit 生态此前没有现成的 Touchstone 解析与分析库，本项目填
 
 ## 功能
 
-- **解析** Touchstone 1.0 与 2.0（1 端口、2 端口及任意 N 端口）：选项行
-  `# 单位 参数 格式 R 阻抗`（Hz/kHz/MHz/GHz，S/Y/Z/H/G，RI/MA/DB），
-  `!` 注释，跨行续行，频率统一换算为 Hz。1 端口读 `S11`；2 端口按规范的
-  `11 21 12 22` 顺序读入；3 端口及以上按 N×N 矩阵行主序跨行续写读入，
-  提供 `parse_s3p` / `parse_s4p`、`parse_touchstone(text, ports)` 与支持多行标准
-  `.s3p`/`.s4p` 的 `parse_touchstone_auto`。Touchstone 1.0 的 `Y`/`Z`/`H`/`G`
-  按 `R` 自动去归一化还原物理单位，且支持 2 端口 v1.0 末尾噪声行（频率不再递增时
-  自动切入，归一化 `Rn/R`）；Touchstone 2.0 的 `Y`/`Z`/`H`/`G` 与 `[Noise Data]`
-  的 `Rn`（Ω）均按规范以物理单位处理。2.0 关键字行支持 `[Version]`、`[Number of Ports]`、
-  `[Number of Frequencies]`、`[Reference]`（覆盖选项行 `R` 值，支持每端口不同实参考阻抗并保存到
-  `Network.reference_impedances`，v2 写出保留）、`[Matrix Format]`
-  （`Full` / `Lower` / `Upper`；三角格式按行含对角线并对称补全）、
-  `[Two-Port Data Order]`（`21_12` / `12_21`，2 端口专用）、`[Network Data]`、
-  `[Noise Data]`、信息段跳过、`[End]`，声明的端口数与频点数会与数据核对。解析错误返回带行号的 `Err`，不 panic。
+- **解析** Touchstone 1.0、1.1、2.0 与 2.1（1 端口、2 端口及任意 N 端口）：选项行
+  `# 单位 参数 格式 R 阻抗`（Hz/kHz/MHz/GHz，S/Y/Z/H/G，RI/MA/DB；支持 Touchstone 1.1
+  TSIRD 5.1 的每端口 `R n1 ... np`），`!` 注释，跨行续行，频率统一换算为 Hz。
+  1 端口读 `S11`；2 端口按规范的 `11 21 12 22` 顺序读入；3 端口及以上按 N×N 矩阵
+  行主序跨行续写读入，提供 `parse_s3p` / `parse_s4p`、`parse_touchstone(text, ports)`
+  与支持多行标准 `.s3p`/`.s4p` 的 `parse_touchstone_auto`。Touchstone 1.0/1.1 的
+  `Y`/`Z`/`H`/`G` 按 `R` 自动去归一化还原物理单位，且支持 2 端口末尾噪声行；
+  Touchstone 2.0/2.1 的 `Y`/`Z`/`H`/`G` 与 `[Noise Data]` 的 `Rn`（Ω）均按规范以物理单位处理。
+  2.0/2.1 关键字行支持 `[Version]`（`2.0` / `2.1`）、`[Number of Ports]`、
+  `[Number of Frequencies]`、`[Number of Noise Frequencies]`、单行/多行 `[Reference]`
+  （正实每端口参考阻抗，保存到 `Network.reference_impedances`，规范不允许的复数参考阻抗报明确错误）、
+  `[Matrix Format]`（`Full` / `Lower` / `Upper`）、`[Two-Port Data Order]`（`21_12` / `12_21`）、
+  单行/多行 `[Mixed-Mode Order]`、`[Begin Information]` / `[End Information]`
+  （保留为 `Network.information` 键值对并支持往返）、`[Network Data]`、`[Noise Data]` 与 `[End]`
+  （TSIRD 4.1 禁止 `[End]` 后非注释文本）。未知头部关键字行按前向兼容策略跳过，
+  关键字顺序错误、重复关键字、端口数与数据不一致等严格返回带行号的 `Err`，不 panic。
 - **复数类型** `Complex`：四则运算运算符重载、模、相角、极坐标构造。
-- **数据模型** `Network { ports, z0, kind, freqs, matrices, noise, reference_impedances }`，
-  按频点取矩阵/单个参数。
+- **数据模型** `Network { ports, z0, kind, freqs, matrices, noise, reference_impedances, version, information, mixed_mode_order }`，
+  按频点取矩阵/单个参数，支持 `information_get` / `is_mixed_mode`。
 - **N 端口通用操作**：`select_ports` 选任意端口子集（其余端口接参考阻抗
   端接，返回主顺序子矩阵子网络）；N 端口 `renormalize` 采用矩阵公式
   `S'=(S-ΓI)(I-ΓS)^-1`；`is_reciprocal` / `is_passive` 对任意 N 端口做
@@ -38,14 +40,15 @@ MoonBit 生态此前没有现成的 Touchstone 解析与分析库，本项目填
 - **参数转换**：S↔Z、S↔Y（含矩阵求逆，奇异矩阵返回错误）、
   2 端口 S↔H/G（混合参数/逆混合参数）、2 端口 S↔ABCD、
   两个 2 端口网络级联、参考阻抗重归一化。
-- **混合模式 S**：4 端口单端 S 矩阵 ↔ 混合模式 S 块
-  （`Sdd` / `Sdc` / `Scd` / `Scc`，差分/共模归一化变换与逆变换，含
-  `Network::mixed_mode_at(index)`）。
+- **混合模式 S/Y/Z**：4 端口单端 S 矩阵 ↔ 混合模式 S 块（`Sdd` / `Sdc` / `Scd` / `Scc`），
+  以及依据 Touchstone 2.1 附录 A 的通用 N 端口 `[Mixed-Mode Order]` 变换
+  （`s_to_mixed_mode_ordered` / `mixed_mode_ordered_to_s`、`Network::to_mixed_mode` /
+  `to_single_ended`，`Network::mixed_mode_at` 自动识别已混合模式网络）。
 - **写出**：`Network::to_touchstone` 序列化回 Touchstone 1.0 文本，
   可选 RI/MA/DB 格式与频率单位，与解析器往返一致；
-  `Network::to_touchstone_v2` 写出 Touchstone 2.0 关键字头、`[Network Data]`、
-  `[Reference]`（保留每端口参考阻抗）、`[Noise Data]` 与 `[End]`，
-  支持 N 端口（`[Number of Ports] > 2`）数据往返，数据与噪声参数可被解析器读回。
+  `Network::to_touchstone_v2` / `to_touchstone_v2_checked` 写出 Touchstone 2.0/2.1
+  关键字头、完整每端口 `[Reference]`、`[Mixed-Mode Order]`、`[Begin Information]`、
+  `[Network Data]`、`[Noise Data]` 与 `[End]`，支持 N 端口与元数据无损往返。
 - **插值**：`interpolate_at` / `resample` 复数域线性插值，
   对齐不同扫频数据；越界报错不外推。
 - **组合与去嵌入**：级联之外，`deembed_left` / `deembed_right`
@@ -203,10 +206,10 @@ test "mixed-mode S and Touchstone 2.0 round trip" {
 | 类别 | 接口 |
 | --- | --- |
 | 解析 | `parse_s1p(text)`、`parse_s2p(text)`、`parse_s3p(text)`、`parse_s4p(text)`、`parse_touchstone(text, ports)`（任意 N）、`parse_touchstone_auto(text)`，均返回 `Result[Network, String]` |
-| 数据 | `Network::point_count / freq_at / matrix_at / param_at / freq_min / freq_max` |
+| 数据 | `Network::point_count / freq_at / matrix_at / param_at / freq_min / freq_max / is_mixed_mode / information_get`、`TouchstoneVersion` |
 | 转换 | `Network::to_s / to_y / to_z / to_h / to_g / to_kind`、`convert_matrix`、`s_to_abcd`、`abcd_to_s`、`s_to_h / h_to_s / s_to_g / g_to_s` |
-| 混合模式 | `s_to_mixed_mode`、`mixed_mode_to_s`、`MixedModeS { sdd, sdc, scd, scc }`、`Network::mixed_mode_at(index)` |
-| 写出 | `Network::to_touchstone(format~, unit~)`、`Network::to_touchstone_v2(format~, unit~, matrix_format~)`、`FreqUnit`、`MatrixFormat` |
+| 混合模式 | `s_to_mixed_mode`、`mixed_mode_to_s`、`s_to_mixed_mode_ordered`、`mixed_mode_ordered_to_s`、`MixedModeS`、`MixedModeDescriptor`、`Network::to_mixed_mode / to_single_ended / mixed_mode_at` |
+| 写出 | `Network::to_touchstone(format~, unit~)`、`Network::to_touchstone_v2(format~, unit~, matrix_format~)`、`Network::to_touchstone_v2_checked(...)`、`FreqUnit`、`MatrixFormat` |
 | 插值 | `Network::interpolate_at / param_interpolated_at / resample` |
 | 组合 | `Network::cascade(other)`、`Network::renormalize(new_z0)`、`Network::deembed_left / deembed_right(fixture)`、`Network::reduce_to_one_port(port~)`、`Network::select_ports(ports)` |
 | N 端口 | `Network::select_ports(ports)`、N 端口 `renormalize`、`is_reciprocal`、`is_passive`、`Network::is_reciprocal / is_passive` |
@@ -249,12 +252,11 @@ Windows 三平台跑 `moon check --deny-warn`、格式检查与全目标测试�
 `evidence/reference.json`（`engine: "scikit-rf 1.9.0"`，`scikit_rf_used: true`；
 未安装 `scikit-rf` 时自动回退到 NumPy 公式并如实标记）；MoonBit 测试在 **1e-9**
 绝对容差内逐元素断言一致。方法与复现命令见
-[docs/VALIDATION.md](docs/VALIDATION.md)。当前共 **96** 个测试通过。
+[docs/VALIDATION.md](docs/VALIDATION.md)。当前共 **102** 个测试通过。
 
 ## 路线图
 
 - 幅相曲线 SVG 绘图导出
-- Touchstone 2.0 `[Mixed-Mode Order]` 与可配置 4 端口差分端口配对
 - 幅相解缠绕插值与时域加窗/DC 外推选项
 
 ## 许可证

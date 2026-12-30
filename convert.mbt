@@ -11,6 +11,24 @@ pub fn Network::to_kind(
   if self.kind == kind {
     return Ok(self)
   }
+  if self.is_mixed_mode() {
+    match kind {
+      S | Y | Z => ()
+      H | G =>
+        return Err(
+          "cannot convert mixed-mode network to \{kind.name()} parameters (only S, Y, and Z are supported)",
+        )
+    }
+    let se = match self.to_single_ended() {
+      Ok(v) => v
+      Err(message) => return Err(message)
+    }
+    let converted = match se.to_kind(kind) {
+      Ok(v) => v
+      Err(message) => return Err(message)
+    }
+    return converted.to_mixed_mode(self.mixed_mode_order)
+  }
   if !self.has_uniform_reference() {
     return Err(
       "cannot convert parameter kind: per-port reference impedances are only supported for S-parameter data",
@@ -230,6 +248,11 @@ pub fn Network::cascade(
   if self.ports != 2 || other.ports != 2 {
     return Err("cascade is only defined for 2-port networks")
   }
+  if self.is_mixed_mode() || other.is_mixed_mode() {
+    return Err(
+      "cascade requires single-ended networks; call to_single_ended() first",
+    )
+  }
   if !self.has_uniform_reference() || !other.has_uniform_reference() {
     return Err("cascade requires uniform reference impedances")
   }
@@ -289,6 +312,9 @@ pub fn Network::cascade(
     matrices,
     noise: [],
     reference_impedances: [left.z0, left.z0],
+    version: left.version,
+    information: [],
+    mixed_mode_order: [],
   })
 }
 
@@ -308,6 +334,11 @@ pub fn Network::renormalize(
 ) -> Result[Network, String] {
   if new_z0 <= 0.0 || !new_z0.is_finite() {
     return Err("new reference impedance must be positive, got \{new_z0}")
+  }
+  if self.is_mixed_mode() {
+    return Err(
+      "renormalize requires single-ended parameters; call to_single_ended() first",
+    )
   }
   if !self.has_uniform_reference() {
     return Err("renormalize requires a uniform reference impedance")
