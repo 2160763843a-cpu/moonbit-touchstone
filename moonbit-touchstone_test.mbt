@@ -4232,3 +4232,713 @@ test "Touchstone strict validation reports line numbers for order, duplicates, a
       )
   }
 }
+
+///|
+test "TDR impedance profile reproduces known impedance steps and distance axis" {
+  // Analytic model 1: 50 ohm feed line of one-way length 0.2 m at
+  // v = 2e8 m/s (round-trip delay t0 = 2.0 ns) terminated in a 100 ohm
+  // semi-infinite line / load: S11(f) = (1/3) * exp(-j * 2*pi*f * t0).
+  let pi = 3.141592653589793
+  let df = 0.1e9 // T = 10 ns, N = 512, dt = 19.53125 ps
+  let t0 = 2.0e-9
+  let v = 2.0e8
+  let freqs : Array[Double] = []
+  let mats_step : Array[Array[Array[@moonbit-touchstone.Complex]]] = []
+  for k in 0..<201 {
+    let f = k.to_double() * df
+    freqs.push(f)
+    let s11 = @moonbit-touchstone.Complex::from_polar(
+      1.0 / 3.0,
+      -2.0 * pi * f * t0,
+    )
+    mats_step.push([[s11]])
+  }
+  let step_net : @moonbit-touchstone.Network = {
+    ports: 1,
+    z0: 50.0,
+    kind: @moonbit-touchstone.ParamKind::S,
+    freqs,
+    matrices: mats_step,
+    noise: [],
+    reference_impedances: [50.0],
+    version: @moonbit-touchstone.TouchstoneVersion::V1_0,
+    information: [],
+    mixed_mode_order: [],
+  }
+  let tdr = match step_net.tdr_profile(velocity_m_per_s=v) {
+    Ok(p) => p
+    Err(message) => fail(message)
+  }
+  assert_eq(tdr.z0, 50.0)
+  assert_eq(tdr.velocity_m_per_s, Some(v))
+  let dists = match tdr.distances {
+    Some(d) => d
+    None => fail("expected distance axis when velocity_m_per_s is given")
+  }
+  assert_eq(dists.length(), tdr.times.length())
+  // Verify pre-step 50 ohm plateau (t in [0.5, 1.5] ns -> d in [0.05, 0.15] m)
+  // and post-step 100 ohm plateau (t in [2.5, 4.5] ns -> d in [0.25, 0.45] m).
+  // Tolerance accounts for unwindowed 20 GHz finite-bandwidth Gibbs ripple.
+  let mut pre_checked = 0
+  let mut post_checked = 0
+  for i, t in tdr.times {
+    assert_close(dists[i], 0.5 * v * t, 1.0e-12)
+    if t >= 0.5e-9 && t <= 1.5e-9 {
+      assert_close(tdr.impedance[i], 50.0, 1.0)
+      pre_checked += 1
+    } else if t >= 2.5e-9 && t <= 4.5e-9 {
+      assert_close(tdr.impedance[i], 100.0, 2.0)
+      post_checked += 1
+    }
+  }
+  assert_true(pre_checked >= 40)
+  assert_true(post_checked >= 80)
+  // Midpoint impedance (~75 ohm) crossing lies within one sample of d0 = 0.20 m.
+  let mut cross_dist = -1.0
+  for i in 1..<(tdr.times.length() / 2) {
+    if tdr.impedance[i - 1] < 75.0 && tdr.impedance[i] >= 75.0 {
+      cross_dist = dists[i]
+      break
+    }
+  }
+  assert_close(cross_dist, 0.20, 0.5 * v * tdr.dt * 2.0)
+  // Analytic model 2: 50 ohm feed (round-trip 1.5 ns) -> 75 ohm section
+  // (round-trip width 2.0 ns) -> 50 ohm termination, exact multi-reflection
+  // formula: S11(f) = exp(-j*2*pi*f*1.5ns) * (0.2 - 0.2*exp(-j*2*pi*f*2ns)) /
+  //                   (1 - 0.04*exp(-j*2*pi*f*2ns)).
+  let mats_bump : Array[Array[Array[@moonbit-touchstone.Complex]]] = []
+  for f in freqs {
+    let feed = @moonbit-touchstone.Complex::from_polar(
+      1.0,
+      -2.0 * pi * f * 1.5e-9,
+    )
+    let sect = @moonbit-touchstone.Complex::from_polar(
+      1.0,
+      -2.0 * pi * f * 2.0e-9,
+    )
+    let s11 = feed *
+      (c(0.2, 0.0) - sect.scale(0.2)) /
+      (c(1.0, 0.0) - sect.scale(0.04))
+    mats_bump.push([[s11]])
+  }
+  let bump_net : @moonbit-touchstone.Network = {
+    ..step_net,
+    matrices: mats_bump,
+  }
+  let bump_tdr = match bump_net.tdr_profile() {
+    Ok(p) => p
+    Err(message) => fail(message)
+  }
+  assert_true(bump_tdr.distances is None)
+  let mut bump_50_before = 0
+  let mut bump_75_mid = 0
+  let mut bump_50_after = 0
+  for i, t in bump_tdr.times {
+    if t >= 0.4e-9 && t <= 1.1e-9 {
+      assert_close(bump_tdr.impedance[i], 50.0, 1.0)
+      bump_50_before += 1
+    } else if t >= 2.0e-9 && t <= 3.0e-9 {
+      assert_close(bump_tdr.impedance[i], 75.0, 1.5)
+      bump_75_mid += 1
+    } else if t >= 4.0e-9 && t <= 4.7e-9 {
+      assert_close(bump_tdr.impedance[i], 50.0, 1.5)
+      bump_50_after += 1
+    }
+  }
+  assert_true(bump_50_before >= 20)
+  assert_true(bump_75_mid >= 40)
+  assert_true(bump_50_after >= 20)
+  // CSV export includes distance column iff velocity was provided.
+  let csv_with_dist = tdr.to_csv()
+  assert_true(
+    csv_with_dist.has_prefix("time_s,distance_m,step,impedance_ohm\n"),
+    msg=csv_with_dist,
+  )
+  let csv_no_dist = bump_tdr.to_csv()
+  assert_true(
+    csv_no_dist.has_prefix("time_s,step,impedance_ohm\n"),
+    msg=csv_no_dist,
+  )
+  // Boundary/error checks: open-circuit singularity stays non-panicking,
+  // invalid velocity / port / mixed-mode return explicit Err.
+  let open_mats : Array[Array[Array[@moonbit-touchstone.Complex]]] = []
+  for f in freqs {
+    let s11 = @moonbit-touchstone.Complex::from_polar(1.0, -2.0 * pi * f * t0)
+    open_mats.push([[s11]])
+  }
+  let open_net : @moonbit-touchstone.Network = {
+    ..step_net,
+    matrices: open_mats,
+  }
+  let open_tdr = match open_net.tdr_profile() {
+    Ok(p) => p
+    Err(message) => fail(message)
+  }
+  assert_true(open_tdr.to_csv().has_prefix("time_s,step,impedance_ohm\n"))
+  assert_true(step_net.tdr_profile(velocity_m_per_s=0.0) is Err(_))
+  assert_true(step_net.tdr_profile(velocity_m_per_s=-1.0e8) is Err(_))
+  assert_true(step_net.tdr_profile(port=1) is Err(_))
+}
+
+///|
+test "passivity and causality diagnostics match analytic singular values and energy ratios" {
+  let z = c(0.0, 0.0)
+  // 1. Exact singular values for 1x1, 2x2, 3x3 (degenerate), 4x4 (unitary),
+  // and complex 3x3 constructed from known SVD U * diag(1.25, 0.6, 0.2) * V^H.
+  match @moonbit-touchstone.max_singular_value([[c(0.3, -0.4)]]) {
+    Ok(s) => assert_close(s, 0.5, 1.0e-12)
+    Err(message) => fail(message)
+  }
+  match
+    @moonbit-touchstone.max_singular_value([[z, c(0.0, 2.0)], [c(0.5, 0.0), z]]) {
+    Ok(s) => assert_close(s, 2.0, 1.0e-12)
+    Err(message) => fail(message)
+  }
+  let splitter = unwrap_network(
+    @moonbit-touchstone.parse_s3p(three_port_splitter_text()),
+  )
+  match @moonbit-touchstone.max_singular_value(splitter.matrix_at(0).unwrap()) {
+    Ok(s) => assert_close(s, 1.0, 1.0e-12)
+    Err(message) => fail(message)
+  }
+  let coupler = unwrap_network(
+    @moonbit-touchstone.parse_s4p(four_port_coupler_text()),
+  )
+  match @moonbit-touchstone.max_singular_value(coupler.matrix_at(0).unwrap()) {
+    Ok(s) => assert_close(s, 1.0, 1.0e-12)
+    Err(message) => fail(message)
+  }
+  // Complex unitary U (phase-rotated DFT-like) * diag(1.25, 0.6, 0.2) * V^H:
+  // Use simple complex orthonormal U = [[1/sqrt(2), 1/sqrt(2), 0], [i/sqrt(2), -i/sqrt(2), 0], [0, 0, i]].
+  let inv_s2 = 1.0 / @math.pow(2.0, 0.5)
+  let u = [
+    [c(inv_s2, 0.0), c(inv_s2, 0.0), z],
+    [c(0.0, inv_s2), c(0.0, -inv_s2), z],
+    [z, z, c(0.0, 1.0)],
+  ]
+  let sigmas = [1.25, 0.6, 0.2]
+  // Build A = U * diag(sigmas) * U^H (Hermitian-phase-rotated, exact sigma_max = 1.25).
+  let a3 : Array[Array[@moonbit-touchstone.Complex]] = Array::makei(3, fn(i) {
+    Array::makei(3, fn(j) {
+      let mut sum = z
+      for k in 0..<3 {
+        sum = sum + (u[i][k] * u[j][k].conj()).scale(sigmas[k])
+      }
+      sum
+    })
+  })
+  match @moonbit-touchstone.max_singular_value(a3) {
+    Ok(s) => assert_close(s, 1.25, 1.0e-12)
+    Err(message) => fail(message)
+  }
+  // Scaling protects against overflow and underflow.
+  let huge = [
+    [c(1.0e200, 0.0), z, z],
+    [z, c(0.5e200, 0.0), z],
+    [z, z, c(0.2e200, 0.0)],
+  ]
+  match @moonbit-touchstone.max_singular_value(huge) {
+    Ok(s) => assert_close(s / 1.0e200, 1.0, 1.0e-12)
+    Err(message) => fail(message)
+  }
+  // 2. Structured passivity diagnostic report on passive & active sweeps.
+  let inv_sqrt2 = 1.0 / @math.pow(2.0, 0.5)
+  let passive_net : @moonbit-touchstone.Network = {
+    ports: 2,
+    z0: 50.0,
+    kind: @moonbit-touchstone.ParamKind::S,
+    freqs: [1.0e9, 2.0e9],
+    matrices: [
+      [[z, c(0.5, 0.0)], [c(0.5, 0.0), z]], // 6 dB atten: sigma_max = 0.5
+      [[z, c(inv_sqrt2, 0.0)], [c(inv_sqrt2, 0.0), z]], // 3 dB atten: sigma_max = 1/sqrt(2)
+    ],
+    noise: [],
+    reference_impedances: [50.0, 50.0],
+    version: @moonbit-touchstone.TouchstoneVersion::V1_0,
+    information: [],
+    mixed_mode_order: [],
+  }
+  let p_rep = match passive_net.diagnose_passivity() {
+    Ok(r) => r
+    Err(message) => fail(message)
+  }
+  assert_true(p_rep.passed)
+  assert_eq(p_rep.points_checked, 2)
+  assert_eq(p_rep.violation_count, 0)
+  assert_eq(p_rep.worst_freq_hz, 2.0e9)
+  assert_close(p_rep.worst_max_singular_value, inv_sqrt2, 1.0e-12)
+  assert_close(p_rep.min_margin, 1.0 - inv_sqrt2, 1.0e-12)
+  // Violating sweep: sigma_max = [0.8, 1.35, 1.10].
+  let active_net : @moonbit-touchstone.Network = {
+    ..passive_net,
+    freqs: [1.0e9, 2.0e9, 3.0e9],
+    matrices: [
+      [[z, c(0.8, 0.0)], [c(0.8, 0.0), z]],
+      [[z, c(0.2, 0.0)], [c(1.35, 0.0), z]],
+      [[z, c(0.1, 0.0)], [c(1.1, 0.0), z]],
+    ],
+  }
+  let a_rep = match active_net.diagnose_passivity() {
+    Ok(r) => r
+    Err(message) => fail(message)
+  }
+  assert_true(!a_rep.passed)
+  assert_eq(a_rep.violation_count, 2)
+  assert_eq(a_rep.worst_freq_hz, 2.0e9)
+  assert_close(a_rep.worst_max_singular_value, 1.35, 1.0e-12)
+  assert_close(a_rep.min_margin, -0.35, 1.0e-12)
+  assert_true(a_rep.points[0].passed)
+  assert_true(!a_rep.points[1].passed)
+  assert_true(!a_rep.points[2].passed)
+  // 3. Causality diagnostic: causal delay vs causal RC filter vs non-causal
+  // time advance vs zero isolation.
+  let pi = 3.141592653589793
+  let c_freqs : Array[Double] = []
+  let causal_s21 : Array[@moonbit-touchstone.Complex] = []
+  let rc_s21 : Array[@moonbit-touchstone.Complex] = []
+  let noncausal_s21 : Array[@moonbit-touchstone.Complex] = []
+  let zero_s21 : Array[@moonbit-touchstone.Complex] = []
+  for k in 0..<101 {
+    let f = k.to_double() * 0.1e9 // 0..10 GHz, T = 10 ns
+    c_freqs.push(f)
+    causal_s21.push(
+      @moonbit-touchstone.Complex::from_polar(1.0, -2.0 * pi * f * 1.0e-9),
+    )
+    // First-order causal RC low-pass filter with fc = 1 GHz: H(f) = 1/(1 + j*f/fc).
+    rc_s21.push(c(1.0, 0.0) / c(1.0, f / 1.0e9))
+    noncausal_s21.push(
+      @moonbit-touchstone.Complex::from_polar(1.0, 2.0 * pi * f * 1.0e-9),
+    )
+    zero_s21.push(z)
+  }
+  let causal_rep = match
+    make_s21_network(c_freqs, causal_s21).diagnose_causality(row=1, col=0) {
+    Ok(r) => r
+    Err(message) => fail(message)
+  }
+  assert_true(causal_rep.passed)
+  assert_true(causal_rep.negative_energy_ratio < 0.005)
+  let rc_rep = match
+    make_s21_network(c_freqs, rc_s21).diagnose_causality(row=1, col=0) {
+    Ok(r) => r
+    Err(message) => fail(message)
+  }
+  assert_true(rc_rep.passed)
+  assert_true(rc_rep.negative_energy_ratio < 0.01)
+  let noncausal_rep = match
+    make_s21_network(c_freqs, noncausal_s21).diagnose_causality(row=1, col=0) {
+    Ok(r) => r
+    Err(message) => fail(message)
+  }
+  assert_true(!noncausal_rep.passed)
+  assert_true(noncausal_rep.negative_energy_ratio > 0.99)
+  let zero_rep = match
+    make_s21_network(c_freqs, zero_s21).diagnose_causality(row=1, col=0) {
+    Ok(r) => r
+    Err(message) => fail(message)
+  }
+  assert_true(zero_rep.passed)
+  assert_eq(zero_rep.total_energy, 0.0)
+  assert_eq(zero_rep.negative_energy_ratio, 0.0)
+  // Error boundaries.
+  assert_true(@moonbit-touchstone.max_singular_value([]) is Err(_))
+  assert_true(passive_net.diagnose_passivity(tolerance=-1.0) is Err(_))
+  assert_true(
+    make_s21_network(c_freqs, causal_s21).diagnose_causality(
+      row=1,
+      col=0,
+      max_negative_energy_ratio=1.5,
+    )
+    is Err(_),
+  )
+}
+
+///|
+test "noise correlation matrices satisfy Bosma theorem and Friis cascade matches chain matrix" {
+  let z = c(0.0, 0.0)
+  // 1. Passive reciprocal matched 6 dB attenuator: S = [[0, 0.5], [0.5, 0]]
+  // at z0 = 50 ohm has exact Fmin = 4, Gamma_opt = 0, Rn/z0 = 15/16.
+  // Bosma's theorem: C_S = I - S * S^H = [[0.75, 0], [0, 0.75]].
+  let atten_s = [[z, c(0.5, 0.0)], [c(0.5, 0.0), z]]
+  let atten_noise : @moonbit-touchstone.NoiseParams = {
+    freq: 1.0e9,
+    nf_min_db: 10.0 * @math.log10(4.0),
+    gamma_opt: z,
+    rn_normalized: 15.0 / 16.0,
+  }
+  let atten_corr = match
+    atten_noise.correlation_matrix(50.0, s_matrix=atten_s) {
+    Ok(v) => v
+    Err(message) => fail(message)
+  }
+  assert_true(atten_corr.physically_realizable)
+  assert_complex_close(atten_corr.chain[0][0], c(46.875, 0.0), 1.0e-12)
+  assert_complex_close(atten_corr.chain[0][1], c(0.5625, 0.0), 1.0e-12)
+  assert_complex_close(atten_corr.chain[1][0], c(0.5625, 0.0), 1.0e-12)
+  assert_complex_close(atten_corr.chain[1][1], c(0.01875, 0.0), 1.0e-12)
+  let cs = match atten_corr.wave {
+    Some(m) => m
+    None => fail("expected wave correlation matrix")
+  }
+  assert_complex_close(cs[0][0], c(0.75, 0.0), 1.0e-12)
+  assert_complex_close(cs[0][1], z, 1.0e-12)
+  assert_complex_close(cs[1][0], z, 1.0e-12)
+  assert_complex_close(cs[1][1], c(0.75, 0.0), 1.0e-12)
+  // 2. Active LNA with complex Gamma_opt: verify Hermitian C_A recovers
+  // F(Gamma_s) = 1 + [Ys, 1] * C_A * [Ys, 1]^H / Re(Ys) for arbitrary Gamma_s.
+  let lna_noise : @moonbit-touchstone.NoiseParams = {
+    freq: 1.0e9,
+    nf_min_db: 1.5,
+    gamma_opt: @moonbit-touchstone.Complex::from_polar_deg(0.4, 60.0),
+    rn_normalized: 0.25,
+  }
+  let lna_corr = match lna_noise.correlation_matrix(50.0) {
+    Ok(v) => v
+    Err(message) => fail(message)
+  }
+  assert_true(lna_corr.physically_realizable)
+  assert_complex_close(
+    lna_corr.chain[1][0],
+    lna_corr.chain[0][1].conj(),
+    1.0e-12,
+  )
+  let ca = lna_corr.chain
+  for gs in [z, c(0.3, -0.4), c(-0.5, 0.2), lna_noise.gamma_opt] {
+    let ys = ((c(1.0, 0.0) - gs) / (c(1.0, 0.0) + gs)).div_real(50.0)
+    let quad = ys * ys.conj() * ca[0][0] +
+      ys * ca[0][1] +
+      ys.conj() * ca[1][0] +
+      ca[1][1]
+    let f_from_ca = 1.0 + quad.re / ys.re
+    let f_direct = match lna_noise.noise_factor(gs) {
+      Ok(v) => v
+      Err(message) => fail(message)
+    }
+    assert_close(f_from_ca, f_direct, 1.0e-12)
+  }
+  // Unphysical noise parameters violating Haus-Adler (4*Rn*Gopt < Fmin - 1).
+  let unphysical : @moonbit-touchstone.NoiseParams = {
+    freq: 1.0e9,
+    nf_min_db: 10.0,
+    gamma_opt: z,
+    rn_normalized: 0.01,
+  }
+  assert_true(
+    !unphysical.correlation_matrix(50.0).unwrap().physically_realizable,
+  )
+  // 3. Pure multi-stage Friis formula (3 stages):
+  // F = 2 + (4 - 1)/10 + (11 - 1)/(10 * 5) = 2.5 (3.979400086720376 dB).
+  match
+    @moonbit-touchstone.friis_noise_factor([
+      (2.0, 10.0),
+      (4.0, 5.0),
+      (11.0, 2.0),
+    ]) {
+    Ok(f) => assert_close(f, 2.5, 1.0e-12)
+    Err(message) => fail(message)
+  }
+  match
+    @moonbit-touchstone.friis_noise_figure_db([
+      (10.0 * @math.log10(2.0), 10.0),
+      (10.0 * @math.log10(4.0), 10.0 * @math.log10(5.0)),
+      (10.0 * @math.log10(11.0), 10.0 * @math.log10(2.0)),
+    ]) {
+    Ok(nf) => assert_close(nf, 10.0 * @math.log10(2.5), 1.0e-12)
+    Err(message) => fail(message)
+  }
+  // 4. Full mismatched multi-stage cascade_noise_analysis cross-checked
+  // against Hillbrand-Russer chain-matrix cascade C_A12 = C_A1 + A1*C_A2*A1^H.
+  let s1 = [[c(0.2, 0.1), c(0.05, 0.0)], [c(2.5, -0.5), c(-0.15, 0.1)]]
+  let stage1 : @moonbit-touchstone.Network = {
+    ports: 2,
+    z0: 50.0,
+    kind: @moonbit-touchstone.ParamKind::S,
+    freqs: [1.0e9],
+    matrices: [s1],
+    noise: [lna_noise],
+    reference_impedances: [50.0, 50.0],
+    version: @moonbit-touchstone.TouchstoneVersion::V2_0,
+    information: [],
+    mixed_mode_order: [],
+  }
+  let stage2 : @moonbit-touchstone.Network = {
+    ports: 2,
+    z0: 50.0,
+    kind: @moonbit-touchstone.ParamKind::S,
+    freqs: [1.0e9],
+    matrices: [atten_s],
+    noise: [atten_noise],
+    reference_impedances: [50.0, 50.0],
+    version: @moonbit-touchstone.TouchstoneVersion::V2_0,
+    information: [],
+    mixed_mode_order: [],
+  }
+  let s3 = [[c(0.1, 0.0), z], [c(3.0, 0.0), c(0.1, 0.0)]]
+  let stage3_noise : @moonbit-touchstone.NoiseParams = {
+    freq: 1.0e9,
+    nf_min_db: 3.0,
+    gamma_opt: c(0.2, -0.1),
+    rn_normalized: 0.3,
+  }
+  let stage3 : @moonbit-touchstone.Network = {
+    ports: 2,
+    z0: 50.0,
+    kind: @moonbit-touchstone.ParamKind::S,
+    freqs: [1.0e9],
+    matrices: [s3],
+    noise: [stage3_noise],
+    reference_impedances: [50.0, 50.0],
+    version: @moonbit-touchstone.TouchstoneVersion::V2_0,
+    information: [],
+    mixed_mode_order: [],
+  }
+  // Network::noise_correlation_at populates both chain and wave matrices.
+  let net2_corr = match stage2.noise_correlation_at(1.0e9) {
+    Ok(v) => v
+    Err(message) => fail(message)
+  }
+  assert_complex_close(net2_corr.wave.unwrap()[0][0], c(0.75, 0.0), 1.0e-12)
+  // Cross-check 2-stage Friis vs Hillbrand-Russer C_A12 = C_A1 + A1*C_A2*A1^H
+  // at mismatched complex source Gamma_s = 0.25 - 0.2i.
+  let gamma_s = c(0.25, -0.2)
+  let two_stage = match
+    @moonbit-touchstone.cascade_noise_analysis([stage1, stage2], 1.0e9, gamma_s) {
+    Ok(v) => v
+    Err(message) => fail(message)
+  }
+  let a1 = match @moonbit-touchstone.s_to_abcd(s1, 50.0) {
+    Ok(v) => v
+    Err(message) => fail(message)
+  }
+  let ca1 = stage1.noise_correlation_at(1.0e9).unwrap().chain
+  let ca2 = net2_corr.chain
+  // Compute A1 * C_A2 * A1^H.
+  let a1h = [
+    [a1[0][0].conj(), a1[1][0].conj()],
+    [a1[0][1].conj(), a1[1][1].conj()],
+  ]
+  let tmp = [
+    [
+      a1[0][0] * ca2[0][0] + a1[0][1] * ca2[1][0],
+      a1[0][0] * ca2[0][1] + a1[0][1] * ca2[1][1],
+    ],
+    [
+      a1[1][0] * ca2[0][0] + a1[1][1] * ca2[1][0],
+      a1[1][0] * ca2[0][1] + a1[1][1] * ca2[1][1],
+    ],
+  ]
+  let ca12 = [
+    [
+      ca1[0][0] + tmp[0][0] * a1h[0][0] + tmp[0][1] * a1h[1][0],
+      ca1[0][1] + tmp[0][0] * a1h[0][1] + tmp[0][1] * a1h[1][1],
+    ],
+    [
+      ca1[1][0] + tmp[1][0] * a1h[0][0] + tmp[1][1] * a1h[1][0],
+      ca1[1][1] + tmp[1][0] * a1h[0][1] + tmp[1][1] * a1h[1][1],
+    ],
+  ]
+  let ys = ((c(1.0, 0.0) - gamma_s) / (c(1.0, 0.0) + gamma_s)).div_real(50.0)
+  let q12 = ys * ys.conj() * ca12[0][0] +
+    ys * ca12[0][1] +
+    ys.conj() * ca12[1][0] +
+    ca12[1][1]
+  let f12_hr = 1.0 + q12.re / ys.re
+  assert_close(two_stage.total_noise_factor, f12_hr, 1.0e-12)
+  // 3-stage cascade total available gain matches direct cascaded S matrix.
+  let three_stage = match
+    @moonbit-touchstone.cascade_noise_analysis(
+      [stage1, stage2, stage3],
+      1.0e9,
+      gamma_s,
+    ) {
+    Ok(v) => v
+    Err(message) => fail(message)
+  }
+  assert_eq(three_stage.stages.length(), 3)
+  let s123 = unwrap_network(
+    unwrap_network(stage1.cascade(stage2)).cascade(stage3),
+  )
+  let ga123 = match s123.available_gain_at(0, gamma_s) {
+    Ok(v) => v
+    Err(message) => fail(message)
+  }
+  assert_close(three_stage.total_available_gain, ga123, 1.0e-12)
+  assert_close(
+    three_stage.total_noise_figure_db,
+    10.0 * @math.log10(three_stage.total_noise_factor),
+    1.0e-12,
+  )
+  // Boundary/singularity error checks.
+  assert_true(@moonbit-touchstone.friis_noise_factor([]) is Err(_))
+  assert_true(@moonbit-touchstone.friis_noise_factor([(0.5, 10.0)]) is Err(_))
+  assert_true(@moonbit-touchstone.friis_noise_factor([(2.0, 0.0)]) is Err(_))
+  assert_true(atten_noise.correlation_matrix(0.0) is Err(_))
+  let singular_np : @moonbit-touchstone.NoiseParams = {
+    ..atten_noise,
+    gamma_opt: c(-1.0, 0.0),
+  }
+  assert_true(singular_np.correlation_matrix(50.0) is Err(_))
+  let isolated : @moonbit-touchstone.Network = {
+    ..stage2,
+    matrices: [[[c(0.1, 0.0), z], [z, c(0.1, 0.0)]]],
+  }
+  assert_true(
+    @moonbit-touchstone.cascade_noise_analysis([isolated, stage3], 1.0e9, z)
+    is Err(_),
+  )
+  let diff_z0 : @moonbit-touchstone.Network = {
+    ..stage2,
+    z0: 75.0,
+    reference_impedances: [75.0, 75.0],
+  }
+  assert_true(
+    @moonbit-touchstone.cascade_noise_analysis([stage1, diff_z0], 1.0e9, z)
+    is Err(_),
+  )
+}
+
+///|
+test "differential impedance, common-mode impedance, and CMRR match ideal and skewed pairs" {
+  let z = c(0.0, 0.0)
+  let pi = 3.141592653589793
+  // 1. Ideal symmetric coupled differential pair: Z_diff = 90 ohm (Sdd11 = -1/19),
+  // Z_comm = 30 ohm (Scc11 = 1/11), lossless symmetric through, Sdc = Scd = 0 -> CMRR = +inf.
+  let sdd11 = c(-1.0 / 19.0, 0.0)
+  let scc11 = c(1.0 / 11.0, 0.0)
+  let sdd21_mag = @math.pow(1.0 - 1.0 / (19.0 * 19.0), 0.5)
+  let scc21_mag = @math.pow(1.0 - 1.0 / (11.0 * 11.0), 0.5)
+  let sym_freqs = [1.0e9, 2.0e9]
+  let sym_mats : Array[Array[Array[@moonbit-touchstone.Complex]]] = []
+  for f in sym_freqs {
+    let sdd21 = @moonbit-touchstone.Complex::from_polar(
+      sdd21_mag,
+      -2.0 * pi * f * 0.2e-9,
+    )
+    let scc21 = @moonbit-touchstone.Complex::from_polar(
+      scc21_mag,
+      -2.0 * pi * f * 0.25e-9,
+    )
+    let mm : @moonbit-touchstone.MixedModeS = {
+      sdd: [[sdd11, sdd21], [sdd21, sdd11]],
+      sdc: [[z, z], [z, z]],
+      scd: [[z, z], [z, z]],
+      scc: [[scc11, scc21], [scc21, scc11]],
+    }
+    sym_mats.push(@moonbit-touchstone.mixed_mode_to_s(mm).unwrap())
+  }
+  let sym_net : @moonbit-touchstone.Network = {
+    ports: 4,
+    z0: 50.0,
+    kind: @moonbit-touchstone.ParamKind::S,
+    freqs: sym_freqs,
+    matrices: sym_mats,
+    noise: [],
+    reference_impedances: [50.0, 50.0, 50.0, 50.0],
+    version: @moonbit-touchstone.TouchstoneVersion::V2_1,
+    information: [],
+    mixed_mode_order: [],
+  }
+  let sym_metrics = match sym_net.differential_metrics() {
+    Ok(v) => v
+    Err(message) => fail(message)
+  }
+  assert_eq(sym_metrics.length(), 2)
+  for i, m in sym_metrics {
+    assert_eq(m.freq_hz, sym_freqs[i])
+    assert_complex_close(m.z_diff, c(90.0, 0.0), 1.0e-12)
+    assert_complex_close(m.z_comm, c(30.0, 0.0), 1.0e-12)
+    assert_true(m.cmrr_db.is_pos_inf())
+  }
+  // Same network stored in Touchstone 2.1 [Mixed-Mode Order] gives identical metrics.
+  let d = fn(a, b) {
+    @moonbit-touchstone.MixedModeDescriptor::Differential(a, b)
+  }
+  let cm = fn(a, b) { @moonbit-touchstone.MixedModeDescriptor::Common(a, b) }
+  let sym_mm = match
+    sym_net.to_mixed_mode([d(1, 2), cm(1, 2), d(3, 4), cm(3, 4)]) {
+    Ok(v) => v
+    Err(message) => fail(message)
+  }
+  let mm_metrics = match sym_mm.differential_metrics_at(0, pair=1) {
+    Ok(v) => v
+    Err(message) => fail(message)
+  }
+  assert_complex_close(mm_metrics.z_diff, c(90.0, 0.0), 1.0e-12)
+  assert_complex_close(mm_metrics.z_comm, c(30.0, 0.0), 1.0e-12)
+  assert_true(mm_metrics.cmrr_db.is_pos_inf())
+  // 2. Uncoupled differential pair with 60 ohm per-leg reflection (Gamma = 1/11 ->
+  // Z_diff = 120 ohm, Z_comm = 30 ohm) and timing skew dt = 25 ps between legs:
+  // exact CMRR_dB(f) = 20*log10(|cot(pi * f * dt)|).
+  let skew_freqs = [1.0e9, 5.0e9, 10.0e9]
+  let skew_dt = 25.0e-12
+  let gamma = c(1.0 / 11.0, 0.0)
+  let skew_mats : Array[Array[Array[@moonbit-touchstone.Complex]]] = []
+  for f in skew_freqs {
+    let t1 = c(0.9, 0.0)
+    let t2 = @moonbit-touchstone.Complex::from_polar(
+      0.9,
+      -2.0 * pi * f * skew_dt,
+    )
+    skew_mats.push([
+      [gamma, z, t1, z],
+      [z, gamma, z, t2],
+      [t1, z, gamma, z],
+      [z, t2, z, gamma],
+    ])
+  }
+  let skew_net : @moonbit-touchstone.Network = {
+    ..sym_net,
+    freqs: skew_freqs,
+    matrices: skew_mats,
+  }
+  let skew_metrics = match skew_net.differential_metrics() {
+    Ok(v) => v
+    Err(message) => fail(message)
+  }
+  for i, m in skew_metrics {
+    assert_complex_close(m.z_diff, c(120.0, 0.0), 1.0e-12)
+    assert_complex_close(m.z_comm, c(30.0, 0.0), 1.0e-12)
+    let half_phi = pi * skew_freqs[i] * skew_dt
+    let expected_cmrr = 20.0 *
+      @math.log10(@math.cos(half_phi).abs() / @math.sin(half_phi).abs())
+    assert_close(m.cmrr_db, expected_cmrr, 1.0e-12)
+  }
+  // At 10 GHz, delta_phi = 90 deg -> CMRR = 0 dB exactly.
+  assert_close(skew_metrics[2].cmrr_db, 0.0, 1.0e-12)
+  // 3. Amplitude imbalance (S31 = 1.0, S42 = 0.8): Sdd21 = 0.9, Sdc21 = 0.1 ->
+  // CMRR = 20*log10(9) = 19.084850188786497 dB.
+  let amp_s = [
+    [z, z, c(1.0, 0.0), z],
+    [z, z, z, c(0.8, 0.0)],
+    [c(1.0, 0.0), z, z, z],
+    [z, c(0.8, 0.0), z, z],
+  ]
+  let amp_mm = @moonbit-touchstone.s_to_mixed_mode(amp_s).unwrap()
+  match @moonbit-touchstone.cmrr_db(amp_mm) {
+    Ok(v) => assert_close(v, 20.0 * @math.log10(9.0), 1.0e-12)
+    Err(message) => fail(message)
+  }
+  // Boundary & singularity checks: open-circuit Sdd=1/Scc=1, 0/0 CMRR, -inf CMRR, bad pair/ports.
+  assert_true(
+    @moonbit-touchstone.differential_impedance(c(1.0, 0.0), 50.0) is Err(_),
+  )
+  assert_true(
+    @moonbit-touchstone.common_mode_impedance(c(1.0, 0.0), 50.0) is Err(_),
+  )
+  assert_true(@moonbit-touchstone.differential_impedance(z, 0.0) is Err(_))
+  let zero_mm : @moonbit-touchstone.MixedModeS = {
+    sdd: [[z, z], [z, z]],
+    sdc: [[z, z], [z, z]],
+    scd: [[z, z], [z, z]],
+    scc: [[z, z], [z, z]],
+  }
+  assert_true(@moonbit-touchstone.cmrr_db(zero_mm) is Err(_))
+  let pure_conv_mm : @moonbit-touchstone.MixedModeS = {
+    ..zero_mm,
+    sdc: [[z, z], [c(0.5, 0.0), z]],
+  }
+  assert_true(@moonbit-touchstone.cmrr_db(pure_conv_mm).unwrap().is_neg_inf())
+  assert_true(sym_net.differential_metrics_at(0, pair=2) is Err(_))
+  let two_port = unwrap_network(@moonbit-touchstone.parse_s2p(l_network_text()))
+  assert_true(two_port.differential_metrics() is Err(_))
+}

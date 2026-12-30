@@ -58,12 +58,15 @@ or automated acceptance checks in toolchains.
 - **Parameter conversions**: S↔Z, S↔Y (with matrix inversion; singular
   matrices return errors), 2-port S↔H/G (hybrid / inverse hybrid), 2-port
   S↔ABCD, two 2-port network cascade, reference impedance renormalization.
-- **Mixed-mode S/Y/Z**: 4-port single-ended S matrix ↔ mixed-mode blocks
-  (`Sdd` / `Sdc` / `Scd` / `Scc`), plus general N-port `[Mixed-Mode Order]`
-  transforms per Touchstone 2.1 Appendix A (`s_to_mixed_mode_ordered`,
-  `mixed_mode_ordered_to_s`, `Network::to_mixed_mode`, `to_single_ended`;
-  `Network::mixed_mode_at` handles both single-ended and already mixed-mode
-  4-port networks).
+- **Mixed-mode & differential metrics**: 4-port single-ended S matrix ↔
+  mixed-mode blocks (`Sdd` / `Sdc` / `Scd` / `Scc`), general N-port
+  `[Mixed-Mode Order]` transforms per Touchstone 2.1 Appendix A
+  (`s_to_mixed_mode_ordered`, `mixed_mode_ordered_to_s`,
+  `Network::to_mixed_mode`, `to_single_ended`; `Network::mixed_mode_at`
+  handles both single-ended and mixed-mode 4-port networks), and
+  frequency-swept differential impedance, common-mode impedance, and CMRR
+  (`differential_impedance`, `common_mode_impedance`, `cmrr_db`,
+  `Network::differential_metrics_at / differential_metrics`).
 - **Writing**: `Network::to_touchstone` serializes back to Touchstone 1.0
   text with optional RI/MA/DB format and frequency unit, matching the parser;
   `Network::to_touchstone_v2` / `to_touchstone_v2_checked` write Touchstone
@@ -83,10 +86,18 @@ or automated acceptance checks in toolchains.
   impedance / reflection coefficient / normalized impedance; `check_band`
   checks RL/IL thresholds over a frequency band and reports pass/fail plus
   the worst point for each metric.
-- **Noise and available gain**: compute noise factor / noise figure at any
-  source reflection coefficient from `[Noise Data]` (Fmin, Γopt, normalized
-  Rn), plus `available_gain` / `Network::available_gain_at` /
-  `available_gain_db_at`.
+- **Noise correlation, cascaded Friis & available gain**: compute noise
+  factor / noise figure at any source reflection from `[Noise Data]`,
+  construct 2×2 Hermitian chain (`C_A`) and wave (`C_S`) noise correlation
+  matrices (`NoiseParams::correlation_matrix` /
+  `Network::noise_correlation_at`), run multi-stage Friis cascaded noise
+  analysis (`friis_noise_factor`, `friis_noise_figure_db`,
+  `cascade_noise_analysis` with inter-stage reflection propagation), plus
+  `available_gain` / `Network::available_gain_at / available_gain_db_at`.
+- **Passivity & causality diagnostics**: `max_singular_value` and
+  `Network::diagnose_passivity` report per-frequency `sigma_max(S)`,
+  passivity margins, violation count, and worst frequency;
+  `Network::diagnose_causality` measures negative-time IFFT energy ratio.
 - **Stability circles**: `input_stability_circle` /
   `output_stability_circle` / `stability_circles` and
   `Network::stability_circles_at(index)` return centers, radii and
@@ -96,11 +107,13 @@ or automated acceptance checks in toolchains.
   `Network::available_gain_circle_at` / `power_gain_circle_at(index,
   target_gain_db)` return `GainCircle { center, radius }` for a target gain
   in dB.
-- **Time-domain response**: `Network::time_domain_response(row~, col~,
-  freq_step_hz?)` resamples nonuniform sweeps onto a uniform grid,
-  conjugate-completes negative frequencies and runs an iterative radix-2
-  IFFT to return `TimeDomainResponse { dt, times, impulse, step }`;
-  `TimeDomainResponse::to_csv()` exports `time_s,impulse,step`.
+- **Time-domain response & TDR impedance profile**:
+  `Network::time_domain_response(row~, col~, freq_step_hz?)` resamples
+  nonuniform sweeps onto a uniform grid, conjugate-completes negative
+  frequencies, and runs an iterative radix-2 IFFT (`TimeDomainResponse` +
+  `to_csv()`); `Network::tdr_profile(port~, freq_step_hz?, velocity_m_per_s?)`
+  derives the impedance profile `Z(t)` along time (and one-way distance
+  `d = v*t/2` when velocity is given) with CSV export.
 - **Robustness**: public matrix functions return explicit errors for
   non-square, ragged or empty matrices instead of panicking; complex
   division/reciprocal use Smith's scaling formula to avoid overflow and
@@ -204,17 +217,17 @@ moon run cmd/main -- examples/measured-antenna.s1p
 | --- | --- |
 | Parsing | `parse_s1p(text)`, `parse_s2p(text)`, `parse_s3p(text)`, `parse_s4p(text)`, `parse_touchstone(text, ports)` (any N), `parse_touchstone_auto(text)` — all return `Result[Network, String]` |
 | Data | `Network::point_count / freq_at / matrix_at / param_at / freq_min / freq_max / is_mixed_mode / information_get`, `TouchstoneVersion` |
-| N-port | `Network::select_ports(ports)`, `Network::reduce_to_one_port(port~)`, N-port `renormalize`, `is_reciprocal`, `is_passive`, `Network::is_reciprocal / is_passive` |
+| N-port / diag | `Network::select_ports(ports)`, `Network::reduce_to_one_port(port~)`, N-port `renormalize`, `is_reciprocal`, `is_passive`, `max_singular_value`, `Network::is_reciprocal / is_passive / diagnose_passivity / diagnose_causality`, `PassivityReport`, `CausalityReport` |
 | Conversions | `Network::to_s / to_y / to_z / to_h / to_g / to_kind`, `convert_matrix`, `s_to_abcd`, `abcd_to_s`, `s_to_h / h_to_s / s_to_g / g_to_s` |
-| Mixed-mode | `s_to_mixed_mode`, `mixed_mode_to_s`, `s_to_mixed_mode_ordered`, `mixed_mode_ordered_to_s`, `MixedModeS`, `MixedModeDescriptor`, `Network::to_mixed_mode / to_single_ended / mixed_mode_at` |
+| Mixed-mode / diff | `s_to_mixed_mode`, `mixed_mode_to_s`, `s_to_mixed_mode_ordered`, `mixed_mode_ordered_to_s`, `MixedModeS`, `MixedModeDescriptor`, `Network::to_mixed_mode / to_single_ended / mixed_mode_at`, `differential_impedance`, `common_mode_impedance`, `cmrr_db`, `DifferentialMetrics`, `Network::differential_metrics_at / differential_metrics` |
 | Writing | `Network::to_touchstone(format~, unit~)`, `Network::to_touchstone_v2(format~, unit~, matrix_format~)`, `Network::to_touchstone_v2_checked(...)`, `FreqUnit`, `MatrixFormat` |
 | Interpolation | `Network::interpolate_at / param_interpolated_at / resample` |
 | Combining | `Network::cascade(other)`, `Network::renormalize(new_z0)`, `Network::deembed_left / deembed_right(fixture)` |
 | Metrics | `return_loss_db`, `insertion_loss_db`, `vswr`, `Network::return_loss_at / insertion_loss_at / vswr_at / group_delay_at / group_delays`, `stability`, `Network::stability_at`, `input_impedance`, `reflection_coefficient`, `Network::input_impedance_at`, `Network::check_band`, `BandCheck`, `BandMetric` |
-| Noise / gain | `NoiseParams::noise_factor / noise_figure_db`, `Network::noise_params_at / noise_factor / noise_figure_db`, `available_gain`, `Network::available_gain_at / available_gain_db_at` |
+| Noise / gain | `NoiseParams::noise_factor / noise_figure_db / correlation_matrix`, `Network::noise_params_at / noise_factor / noise_figure_db / noise_correlation_at`, `friis_noise_factor`, `friis_noise_figure_db`, `cascade_noise_analysis`, `NoiseCorrelationMatrix`, `CascadeNoiseResult`, `available_gain`, `Network::available_gain_at / available_gain_db_at` |
 | Stability circles | `input_stability_circle`, `output_stability_circle`, `stability_circles`, `StabilityCircle`, `StabilityCircles`, `Network::stability_circles_at` |
 | Gain circles | `available_gain_circle`, `power_gain_circle`, `GainCircle`, `Network::available_gain_circle_at / power_gain_circle_at` |
-| Time domain | `inverse_fft`, `Network::time_domain_response`, `TimeDomainResponse { dt, times, impulse, step }`, `TimeDomainResponse::to_csv` |
+| Time domain / TDR | `inverse_fft`, `Network::time_domain_response`, `TimeDomainResponse`, `Network::tdr_profile`, `TdrProfile`, `to_csv` |
 | Export | `Network::to_csv / to_json / summary / smith_chart_csv`, `TimeDomainResponse::to_csv`, `format_freq`, `format_fixed` |
 | Complex | `Complex::new / from_polar / from_polar_deg / abs / arg / arg_deg / conj / reciprocal`, operators `+ - * /` and unary `-` |
 
@@ -252,7 +265,7 @@ all-target tests on Ubuntu / macOS / Windows.
 analytic formulas with `scikit_rf_used: false` only when `scikit-rf` is not
 installed). MoonBit tests assert element-wise equality within an absolute
 tolerance of **1e-9**. See [docs/VALIDATION.md](docs/VALIDATION.md) for the
-method and reproduction command. The suite currently has **102** passing tests.
+method and reproduction command. The suite currently has **106** passing tests.
 
 ## Roadmap
 

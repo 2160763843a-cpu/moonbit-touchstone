@@ -40,10 +40,12 @@ MoonBit 生态此前没有现成的 Touchstone 解析与分析库，本项目填
 - **参数转换**：S↔Z、S↔Y（含矩阵求逆，奇异矩阵返回错误）、
   2 端口 S↔H/G（混合参数/逆混合参数）、2 端口 S↔ABCD、
   两个 2 端口网络级联、参考阻抗重归一化。
-- **混合模式 S/Y/Z**：4 端口单端 S 矩阵 ↔ 混合模式 S 块（`Sdd` / `Sdc` / `Scd` / `Scc`），
-  以及依据 Touchstone 2.1 附录 A 的通用 N 端口 `[Mixed-Mode Order]` 变换
+- **混合模式与差分指标**：4 端口单端 S 矩阵 ↔ 混合模式 S 块（`Sdd` / `Sdc` / `Scd` / `Scc`），
+  依据 Touchstone 2.1 附录 A 的通用 N 端口 `[Mixed-Mode Order]` 变换
   （`s_to_mixed_mode_ordered` / `mixed_mode_ordered_to_s`、`Network::to_mixed_mode` /
-  `to_single_ended`，`Network::mixed_mode_at` 自动识别已混合模式网络）。
+  `to_single_ended`，`Network::mixed_mode_at` 自动识别已混合模式网络），以及随频率输出的
+  差分阻抗、共模阻抗与 CMRR（`differential_impedance`、`common_mode_impedance`、
+  `cmrr_db`、`Network::differential_metrics_at / differential_metrics`）。
 - **写出**：`Network::to_touchstone` 序列化回 Touchstone 1.0 文本，
   可选 RI/MA/DB 格式与频率单位，与解析器往返一致；
   `Network::to_touchstone_v2` / `to_touchstone_v2_checked` 写出 Touchstone 2.0/2.1
@@ -59,19 +61,26 @@ MoonBit 生态此前没有现成的 Touchstone 解析与分析库，本项目填
   `|Delta|` 与 mu 因子；输入阻抗 / 反射系数 / 归一化阻抗互转；
   `check_band` 按给定频段与 RL/IL 阈值给出是否通过与各自最差点；
   群时延在 S21 = 0 时返回明确的“未定义”错误。
-- **噪声与可用增益**：基于 `[Noise Data]`（Fmin、Γopt、归一化 Rn）
-  计算任意源反射系数下的噪声系数 `noise_factor` / `noise_figure_db`，
-  以及 `available_gain` / `Network::available_gain_at / available_gain_db_at`。
+- **噪声相关矩阵、级联噪声与可用增益**：基于 `[Noise Data]`（Fmin、Γopt、归一化 Rn）
+  计算任意源反射系数下的噪声系数 `noise_factor` / `noise_figure_db`、
+  2×2 Hermitian 链式/噪声波相关矩阵（`NoiseParams::correlation_matrix` /
+  `Network::noise_correlation_at`）、多级 Friis 级联噪声分析
+  （`friis_noise_factor` / `friis_noise_figure_db` / `cascade_noise_analysis`，
+  自动传播级间失配反射系数），以及 `available_gain` / `Network::available_gain_at / available_gain_db_at`。
+- **无源性与因果性结构化诊断**：`max_singular_value` 与 `Network::diagnose_passivity`
+  逐频点计算 S 矩阵最大奇异值与无源裕量并给出最差频点；`Network::diagnose_causality`
+  以时域负时间能量占比诊断因果性。
 - **稳定性圆**：`input_stability_circle` / `output_stability_circle` /
   `stability_circles` 与 `Network::stability_circles_at(index)` 返回输入/输出
   稳定性圆的圆心、半径与 `stable_inside`（稳定区在圆内或圆外）。
 - **增益圆**：`available_gain_circle` / `power_gain_circle` 及
   `Network::available_gain_circle_at / power_gain_circle_at(index, target_gain_db)`
   按目标增益（dB）返回圆心与半径，`GainCircle` 带 `center`/`radius`。
-- **时域响应**：`Network::time_domain_response(row~, col~, freq_step_hz?)`
+- **时域响应与 TDR 阻抗剖面**：`Network::time_domain_response(row~, col~, freq_step_hz?)`
   将 S 参数重采样到均匀频点、负频共轭补全后做迭代基-2 IFFT，返回
-  `TimeDomainResponse { dt, times, impulse, step }`，
-  `TimeDomainResponse::to_csv()` 导出 `time_s,impulse,step` 序列。
+  `TimeDomainResponse { dt, times, impulse, step }` 与 `to_csv()`；
+  `Network::tdr_profile(port~, freq_step_hz?, velocity_m_per_s?)` 由阶跃响应反推
+  沿线阻抗剖面 `Z(t)`（给定传播速度时附带单程距离轴 `d = v*t/2`）并支持 CSV 导出。
 - **健壮性**：公开矩阵函数对非方阵/ragged/空矩阵返回明确错误而不崩溃；
   `Complex::reciprocal` 与复数除法采用 Smith 缩放防上下溢，`matrix_inverse`
   采用相对奇异阈值；`group_delay` 分段解缠绕且在 S21 = 0 时返回明确错误；
@@ -208,16 +217,16 @@ test "mixed-mode S and Touchstone 2.0 round trip" {
 | 解析 | `parse_s1p(text)`、`parse_s2p(text)`、`parse_s3p(text)`、`parse_s4p(text)`、`parse_touchstone(text, ports)`（任意 N）、`parse_touchstone_auto(text)`，均返回 `Result[Network, String]` |
 | 数据 | `Network::point_count / freq_at / matrix_at / param_at / freq_min / freq_max / is_mixed_mode / information_get`、`TouchstoneVersion` |
 | 转换 | `Network::to_s / to_y / to_z / to_h / to_g / to_kind`、`convert_matrix`、`s_to_abcd`、`abcd_to_s`、`s_to_h / h_to_s / s_to_g / g_to_s` |
-| 混合模式 | `s_to_mixed_mode`、`mixed_mode_to_s`、`s_to_mixed_mode_ordered`、`mixed_mode_ordered_to_s`、`MixedModeS`、`MixedModeDescriptor`、`Network::to_mixed_mode / to_single_ended / mixed_mode_at` |
+| 混合模式/差分 | `s_to_mixed_mode`、`mixed_mode_to_s`、`s_to_mixed_mode_ordered`、`mixed_mode_ordered_to_s`、`MixedModeS`、`MixedModeDescriptor`、`Network::to_mixed_mode / to_single_ended / mixed_mode_at`、`differential_impedance`、`common_mode_impedance`、`cmrr_db`、`DifferentialMetrics`、`Network::differential_metrics_at / differential_metrics` |
 | 写出 | `Network::to_touchstone(format~, unit~)`、`Network::to_touchstone_v2(format~, unit~, matrix_format~)`、`Network::to_touchstone_v2_checked(...)`、`FreqUnit`、`MatrixFormat` |
 | 插值 | `Network::interpolate_at / param_interpolated_at / resample` |
 | 组合 | `Network::cascade(other)`、`Network::renormalize(new_z0)`、`Network::deembed_left / deembed_right(fixture)`、`Network::reduce_to_one_port(port~)`、`Network::select_ports(ports)` |
-| N 端口 | `Network::select_ports(ports)`、N 端口 `renormalize`、`is_reciprocal`、`is_passive`、`Network::is_reciprocal / is_passive` |
+| N 端口/诊断 | `Network::select_ports(ports)`、N 端口 `renormalize`、`is_reciprocal`、`is_passive`、`max_singular_value`、`Network::is_reciprocal / is_passive / diagnose_passivity / diagnose_causality`、`PassivityReport`、`CausalityReport` |
 | 指标 | `return_loss_db`、`insertion_loss_db`、`vswr`、`Network::return_loss_at / insertion_loss_at / vswr_at / group_delay_at / group_delays`、`stability`、`Network::stability_at`、`input_impedance`、`reflection_coefficient`、`Network::input_impedance_at`、`Network::check_band`、`BandCheck`、`BandMetric` |
-| 噪声/增益 | `NoiseParams::noise_factor / noise_figure_db`、`Network::noise_params_at / noise_factor / noise_figure_db`、`available_gain`、`Network::available_gain_at / available_gain_db_at` |
+| 噪声/增益 | `NoiseParams::noise_factor / noise_figure_db / correlation_matrix`、`Network::noise_params_at / noise_factor / noise_figure_db / noise_correlation_at`、`friis_noise_factor`、`friis_noise_figure_db`、`cascade_noise_analysis`、`NoiseCorrelationMatrix`、`CascadeNoiseResult`、`available_gain`、`Network::available_gain_at / available_gain_db_at` |
 | 稳定性圆 | `input_stability_circle`、`output_stability_circle`、`stability_circles`、`StabilityCircle`、`StabilityCircles`、`Network::stability_circles_at` |
 | 增益圆 | `available_gain_circle`、`power_gain_circle`、`GainCircle`、`Network::available_gain_circle_at / power_gain_circle_at` |
-| 时域 | `inverse_fft`、`Network::time_domain_response`、`TimeDomainResponse { dt, times, impulse, step }`、`TimeDomainResponse::to_csv` |
+| 时域/TDR | `inverse_fft`、`Network::time_domain_response`、`TimeDomainResponse`、`Network::tdr_profile`、`TdrProfile`、`to_csv` |
 | 导出 | `Network::to_csv / to_json / summary / smith_chart_csv`、`TimeDomainResponse::to_csv`、`format_freq`、`format_fixed` |
 | 复数 | `Complex::new / from_polar / from_polar_deg / abs / arg / arg_deg / conj / reciprocal`，运算符 `+ - * /` 与一元 `-` |
 
@@ -252,7 +261,7 @@ Windows 三平台跑 `moon check --deny-warn`、格式检查与全目标测试�
 `evidence/reference.json`（`engine: "scikit-rf 1.9.0"`，`scikit_rf_used: true`；
 未安装 `scikit-rf` 时自动回退到 NumPy 公式并如实标记）；MoonBit 测试在 **1e-9**
 绝对容差内逐元素断言一致。方法与复现命令见
-[docs/VALIDATION.md](docs/VALIDATION.md)。当前共 **102** 个测试通过。
+[docs/VALIDATION.md](docs/VALIDATION.md)。当前共 **106** 个测试通过。
 
 ## 路线图
 

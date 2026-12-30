@@ -601,3 +601,199 @@ pub fn Network::mixed_mode_at(
     }
   }
 }
+
+///|
+/// Differential-pair RF metrics at a single frequency point, derived from
+/// 4-port mixed-mode S parameters with differential reference `2 * z0` and
+/// common-mode reference `z0 / 2` (Touchstone 2.0/2.1 Conditions 1 & 2).
+///
+/// - `freq_hz`: frequency in Hz.
+/// - `z_diff`: input differential impedance
+///   `2 * z0 * (1 + Sdd_pp) / (1 - Sdd_pp)` in ohms at the selected
+///   differential port (`pair = 0` or `1`).
+/// - `z_comm`: input common-mode impedance
+///   `(z0 / 2) * (1 + Scc_pp) / (1 - Scc_pp)` in ohms at the selected
+///   differential port.
+/// - `cmrr_db`: Common-Mode Rejection Ratio
+///   `20 * log10(|Sdd21| / |Sdc21|)` in dB (`+inf` for ideal zero mode
+///   conversion `Sdc21 = 0` with `Sdd21 != 0`; `-inf` when `Sdd21 = 0`
+///   and `Sdc21 != 0`).
+#derive(Debug)
+pub(all) struct DifferentialMetrics {
+  freq_hz : Double
+  z_diff : Complex
+  z_comm : Complex
+  cmrr_db : Double
+}
+
+///|
+/// Differential input impedance in ohms from a differential reflection
+/// coefficient `sdd` (`Sdd11` or `Sdd22`) and single-ended port reference
+/// impedance `z0`: `Z_diff = 2 * z0 * (1 + sdd) / (1 - sdd)`.
+/// Errors for non-positive/non-finite `z0` or open-circuit `sdd = 1`.
+pub fn differential_impedance(
+  sdd : Complex,
+  z0 : Double,
+) -> Result[Complex, String] {
+  if z0 <= 0.0 || !z0.is_finite() {
+    return Err("reference impedance must be positive and finite, got \{z0}")
+  }
+  input_impedance(sdd, 2.0 * z0)
+}
+
+///|
+/// Common-mode input impedance in ohms from a common-mode reflection
+/// coefficient `scc` (`Scc11` or `Scc22`) and single-ended port reference
+/// impedance `z0`: `Z_comm = (z0 / 2) * (1 + scc) / (1 - scc)`.
+/// Errors for non-positive/non-finite `z0` or open-circuit `scc = 1`.
+pub fn common_mode_impedance(
+  scc : Complex,
+  z0 : Double,
+) -> Result[Complex, String] {
+  if z0 <= 0.0 || !z0.is_finite() {
+    return Err("reference impedance must be positive and finite, got \{z0}")
+  }
+  input_impedance(scc, 0.5 * z0)
+}
+
+///|
+/// Common-Mode Rejection Ratio (CMRR) in dB from 4-port mixed-mode S
+/// blocks: `20 * log10(|Sdd21| / |Sdc21|)`.
+///
+/// - When `Sdc21 == 0` and `Sdd21 != 0` (ideal symmetric differential
+///   pair), returns `Ok(+inf)`.
+/// - When `Sdd21 == 0` and `Sdc21 != 0`, returns `Ok(-inf)`.
+/// - When both `Sdd21 == 0` and `Sdc21 == 0` (0/0), returns `Err`.
+/// - Malformed (non-2x2) or non-finite blocks return `Err`.
+pub fn cmrr_db(mixed : MixedModeS) -> Result[Double, String] {
+  if !(is_two_by_two(mixed.sdd) && is_two_by_two(mixed.sdc)) {
+    return Err("CMRR requires 2x2 sdd and sdc mixed-mode blocks")
+  }
+  let sdd21 = mixed.sdd[1][0]
+  let sdc21 = mixed.sdc[1][0]
+  if !sdd21.re.is_finite() ||
+    !sdd21.im.is_finite() ||
+    !sdc21.re.is_finite() ||
+    !sdc21.im.is_finite() {
+    return Err("mixed-mode S parameters must be finite")
+  }
+  let num = sdd21.abs()
+  let den = sdc21.abs()
+  if num == 0.0 && den == 0.0 {
+    return Err("CMRR is undefined when both Sdd21 and Sdc21 are zero")
+  }
+  if den == 0.0 {
+    return Ok(@double.infinity)
+  }
+  if num == 0.0 {
+    return Ok(-@double.infinity)
+  }
+  Ok(20.0 * @math.log10(num / den))
+}
+
+///|
+/// Resolve the single-ended port reference impedance for differential pair
+/// `pair` (`0` = pair 1, `1` = pair 2) of a 4-port network.
+fn differential_pair_z0(self : Network, pair : Int32) -> Double {
+  if self.is_mixed_mode() {
+    let mut diff_seen = 0
+    for desc in self.mixed_mode_order {
+      match desc {
+        Differential(p1, _) => {
+          if diff_seen == pair {
+            return match self.reference_impedances.get(p1 - 1) {
+              Some(v) => v
+              None => self.z0
+            }
+          }
+          diff_seen += 1
+        }
+        _ => ()
+      }
+    }
+  }
+  self.z0
+}
+
+///|
+/// Compute differential impedance, common-mode impedance, and CMRR (dB) at
+/// frequency point `index` for differential port `pair` (`0` = input pair,
+/// `1` = output pair; default `0`) of a 4-port network.
+///
+/// Works on both conventional single-ended 4-port networks (pairs `(1,2)`
+/// and `(3,4)`) and 4-port networks already stored with `[Mixed-Mode Order]`
+/// containing two differential/common pairs. Errors for non-4-port
+/// networks, `pair` outside `{0, 1}`, out-of-range `index`, open-circuit
+/// singularities (`Sdd = 1` or `Scc = 1`), or undefined `0/0` CMRR.
+pub fn Network::differential_metrics_at(
+  self : Network,
+  index : Int32,
+  pair~ : Int32 = 0,
+) -> Result[DifferentialMetrics, String] {
+  if pair != 0 && pair != 1 {
+    return Err("differential pair index must be 0 or 1, got \{pair}")
+  }
+  let mixed = match self.mixed_mode_at(index) {
+    Ok(v) => v
+    Err(message) => return Err(message)
+  }
+  let freq_hz = match self.freq_at(index) {
+    Some(f) => f
+    None => return Err("frequency point index \{index} out of range")
+  }
+  let pair_z0 = differential_pair_z0(self, pair)
+  let z_diff = match differential_impedance(mixed.sdd[pair][pair], pair_z0) {
+    Ok(v) => v
+    Err(message) => return Err("differential impedance: \{message}")
+  }
+  let z_comm = match common_mode_impedance(mixed.scc[pair][pair], pair_z0) {
+    Ok(v) => v
+    Err(message) => return Err("common-mode impedance: \{message}")
+  }
+  let cmrr = match cmrr_db(mixed) {
+    Ok(v) => v
+    Err(message) => return Err(message)
+  }
+  Ok({ freq_hz, z_diff, z_comm, cmrr_db: cmrr, })
+}
+
+///|
+/// Compute differential metrics (`z_diff`, `z_comm`, `cmrr_db`) across all
+/// frequency points of a 4-port network for differential port `pair`
+/// (`0` = input pair, `1` = output pair; default `0`). Converts non-S
+/// parameters to S once up front.
+pub fn Network::differential_metrics(
+  self : Network,
+  pair~ : Int32 = 0,
+) -> Result[Array[DifferentialMetrics], String] {
+  if self.ports != 4 {
+    return Err(
+      "differential metrics require a 4-port network, got \{self.ports}-port",
+    )
+  }
+  if pair != 0 && pair != 1 {
+    return Err("differential pair index must be 0 or 1, got \{pair}")
+  }
+  if self.point_count() == 0 {
+    return Err("cannot compute differential metrics of an empty dataset")
+  }
+  let s = if self.kind == S {
+    self
+  } else {
+    match self.to_s() {
+      Ok(v) => v
+      Err(message) => return Err(message)
+    }
+  }
+  let results : Array[DifferentialMetrics] = []
+  for i in 0..<s.point_count() {
+    match s.differential_metrics_at(i, pair~) {
+      Ok(m) => results.push(m)
+      Err(message) =>
+        return Err(
+          "differential metrics failed at frequency point \{i} (\{s.freqs[i]} Hz): \{message}",
+        )
+    }
+  }
+  Ok(results)
+}
