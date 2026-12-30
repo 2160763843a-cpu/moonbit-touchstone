@@ -80,7 +80,7 @@ fn Network::deembed(
       Ok(v) => v
       Err(m) => return Err("de-embed failed at point \{i}: \{m}")
     }
-    let abcd_fixture_inv = match matrix_inverse(abcd_fixture) {
+    let abcd_fixture_inv = match invert_two_by_two(abcd_fixture) {
       Ok(v) => v
       Err(m) =>
         return Err(

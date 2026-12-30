@@ -116,8 +116,9 @@ Touchstone 2.0 关键字行（支持 N 端口，含 `[Number of Ports] > 2` 的 
 - `Network::to_s / to_y / to_z / to_h / to_g / to_kind(kind)`：S/Y/Z/H/G 互转，
   矩阵奇异时返回错误（如理想直通的 Z 矩阵不存在）。
 - `convert_matrix(matrix, from, to, z0)`：单矩阵转换，支持 S/Y/Z/H/G 任意组合；
-  H/G 仅支持 2 端口，H↔Z/Y 路径经 S 转换。
-- `s_to_abcd(s, z0)` / `abcd_to_s(abcd, z0)`：2 端口 S ↔ ABCD。
+  `z0` 须为正有限值；H/G 仅支持 2 端口，H↔G 采用量纲无关的 2×2 精确求逆，
+  H↔Z/Y 路径经 S 转换。
+- `s_to_abcd(s, z0)` / `abcd_to_s(abcd, z0)`：2 端口 S ↔ ABCD（校验 `z0 > 0` 且有限）。
 - `s_to_h(s, z0)` / `h_to_s(h, z0)`：2 端口 S ↔ H；`s_to_g(s, z0)` /
   `g_to_s(g, z0)`：2 端口 S ↔ G。H11 单位为 Ω、H22 为 S，G11 为 S、G22 为 Ω，
   H12/H21/G12/G21 无量纲；分母为零返回错误。
@@ -238,7 +239,7 @@ Touchstone 2.0 关键字行（支持 N 端口，含 `[Number of Ports] > 2` 的 
   `D = G*(|a|^2-|Δ|^2)+|S21|^2`，
   `center = G*(a - b*·Δ)*/D`（注意外层共轭），
   `radius = sqrt(G^2*|a - b*·Δ|^2 - D*(G*(1-|b|^2)-|S21|^2)) / |D|`。
-  返回 `GainCircle { center, radius }`；非 2×2、非有限目标或不存在实圆时返回错误。
+  返回 `GainCircle { center, radius }`；非 2×2、`S21 = 0`、非有限目标或不存在实圆时返回错误。
 - `Network::available_gain_circle_at(index, target_gain_db)` /
   `Network::power_gain_circle_at(index, target_gain_db)`：网络版，非 S 参数先转 S。
 

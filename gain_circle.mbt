@@ -40,6 +40,11 @@ fn gain_circle(
   let d1 = -a + b.conj() * delta
   let d2 = a.abs_sq() - delta.abs_sq()
   let transmission_sq = s21.abs_sq()
+  if transmission_sq < 1.0e-300 {
+    return Err(
+      "gain circle is undefined when S21 is zero (no forward transmission)",
+    )
+  }
   let denominator = gain * d2 + transmission_sq
   if denominator.abs() < 1.0e-300 {
     return Err("gain circle is undefined (denominator is zero)")

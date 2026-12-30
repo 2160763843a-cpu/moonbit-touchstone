@@ -136,18 +136,21 @@ test "quick start: parse and measure insertion loss" {
 }
 ```
 
-## 实测风格示例
+## 实测与公开数据集示例
 
-`examples/` 除了解析解已知的 `series-resistor.s2p` / `load-100ohm.s1p`，还提供两份
-按真实 VNA 扫频数据风格组织的合成演示文件：
+`examples/` 除了解析解已知的 `series-resistor.s2p` / `load-100ohm.s1p` 与两份合成演示文件
+（`measured-amplifier.s2p`、`measured-antenna.s1p`）外，还收录了两份来自
+[scikit-rf](https://github.com/scikit-rf/scikit-rf) `v1.9.0`（BSD-3-Clause 许可，完整出处与许可声明见
+[examples/README.md](examples/README.md)）的真实公开数据集：
 
-- `examples/measured-amplifier.s2p`：Touchstone 2.0、`# GHz S MA R 50`，8 个频点，
-  带完整 `[Network Data]` 与 `[Noise Data]`（NFmin、Γopt、Rn），可直接演示 2.0
-  解析、噪声参数读取、summary / CSV / Smith 导出，以及 `to_touchstone_v2` 往返。
-- `examples/measured-antenna.s1p`：1 端口天线阻抗扫频（11 个频点），演示
-  1 端口指标与 Smith 圆图轨迹导出。
+- `examples/skrf-ring-slot-measured.s1p`：WR-10（75–110 GHz）波导环形缝隙天线真实 VNA 实测 1 端口数据（101 频点，含行间 `! Port Impedance` 注释，RL 约 0.75–23.12 dB）。
+- `examples/skrf-ring-slot.s2p`：配套的 2 端口 WR-10 环形缝隙参考数据集（201 频点，75–110 GHz，无源互易，RL 约 1.35–20.83 dB、IL 约 0.20–5.85 dB）。
+- `examples/measured-amplifier.s2p`：合成演示用 Touchstone 2.0 2 端口放大器（8 频点，含物理 Ω 单位 `[Noise Data]`）。
+- `examples/measured-antenna.s1p`：合成演示用 1 端口天线扫频（11 频点）。
 
 ```bash
+moon run cmd/main -- examples/skrf-ring-slot-measured.s1p
+moon run cmd/main -- examples/skrf-ring-slot.s2p
 moon run cmd/main -- examples/measured-amplifier.s2p
 moon run cmd/main -- examples/measured-antenna.s1p
 ```
@@ -241,11 +244,12 @@ Windows 三平台跑 `moon check --deny-warn`、格式检查与全目标测试�
 
 ## 独立数值验证
 
-`tools/reference_check.py` 在安装了 `scikit-rf` 时调用 `skrf.Network` 计算，
-未安装时回退到 NumPy 手算标准公式并如实记录实际引擎（`scikit_rf_used`），
+`tools/reference_check.py` 使用真实安装的 **`scikit-rf 1.9.0`**（`skrf.Network`）
 对同一组 1 GHz 复数 2 端口网络生成 S→Z、S→Y、级联和 50→75 Ω 重归一化参考值到
-`evidence/reference.json`；MoonBit 测试在 **1e-9** 绝对容差内逐元素断言一致。
-方法与复现命令见 [docs/VALIDATION.md](docs/VALIDATION.md)。当前共 **91** 个测试通过。
+`evidence/reference.json`（`engine: "scikit-rf 1.9.0"`，`scikit_rf_used: true`；
+未安装 `scikit-rf` 时自动回退到 NumPy 公式并如实标记）；MoonBit 测试在 **1e-9**
+绝对容差内逐元素断言一致。方法与复现命令见
+[docs/VALIDATION.md](docs/VALIDATION.md)。当前共 **96** 个测试通过。
 
 ## 路线图
 
