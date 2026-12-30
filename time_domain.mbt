@@ -222,3 +222,149 @@ pub fn Network::time_domain_response(
   }
   Ok({ dt, times, impulse, step: step_response, })
 }
+
+///|
+/// Time-Domain Reflectometry (TDR) impedance profile derived from the
+/// port reflection step response `rho(t)` (`S[port][port]`) and port
+/// reference impedance `z0`: `Z(t) = z0 * (1 + rho(t)) / (1 - rho(t))`.
+///
+/// - `dt`: time sample spacing in seconds.
+/// - `z0`: reference impedance of the probed port in ohms.
+/// - `velocity_m_per_s`: propagation velocity in m/s when provided.
+/// - `times`: sample times in seconds (`0, dt, 2*dt, ...`).
+/// - `distances`: one-way physical distance `d(t) = velocity * t / 2` in
+///   meters when `velocity_m_per_s` is provided (accounting for round-trip
+///   reflection travel time), or `None` otherwise.
+/// - `step`: reflection step response `rho(t)` at each sample.
+/// - `impedance`: apparent impedance `Z(t)` in ohms at each sample. At
+///   open-circuit singularities (`|1 - rho| <= 1e-12`), `impedance[i]` is
+///   `+inf` (or `-inf` if `1 + rho < 0`) rather than aborting the profile.
+#derive(Debug)
+pub(all) struct TdrProfile {
+  dt : Double
+  z0 : Double
+  velocity_m_per_s : Double?
+  times : Array[Double]
+  distances : Array[Double]?
+  step : Array[Double]
+  impedance : Array[Double]
+}
+
+///|
+/// Export the TDR impedance profile as CSV.
+///
+/// When `distances` is `None`, emits `time_s,step,impedance_ohm`.
+/// When `distances` is `Some(_)`, emits
+/// `time_s,distance_m,step,impedance_ohm`. Singular open-circuit points
+/// render as `inf` / `-inf`.
+pub fn TdrProfile::to_csv(self : TdrProfile) -> String {
+  let builder = StringBuilder()
+  match self.distances {
+    Some(dists) => {
+      builder.write_string("time_s,distance_m,step,impedance_ohm\n")
+      for i, time in self.times {
+        builder.write_string(
+          "\{format_csv_number(time)},\{format_csv_number(dists[i])},\{format_csv_number(self.step[i])},\{format_csv_number(self.impedance[i])}\n",
+        )
+      }
+    }
+    None => {
+      builder.write_string("time_s,step,impedance_ohm\n")
+      for i, time in self.times {
+        builder.write_string(
+          "\{format_csv_number(time)},\{format_csv_number(self.step[i])},\{format_csv_number(self.impedance[i])}\n",
+        )
+      }
+    }
+  }
+  builder.to_string()
+}
+
+///|
+/// Compute the Time-Domain Reflectometry (TDR) impedance profile looking
+/// into 0-based port `port` (default port 1).
+///
+/// Uses `time_domain_response(row=port, col=port, freq_step_hz?)` to obtain
+/// the step response `rho(t)` and maps each sample to
+/// `Z(t) = z0 * (1 + rho(t)) / (1 - rho(t))`, where `z0` is the port's
+/// reference impedance (`reference_impedances[port]` or `self.z0`).
+/// When `velocity_m_per_s` (propagation velocity in m/s, positive and
+/// finite) is supplied, `distances` is populated with the one-way distance
+/// `d(t) = velocity_m_per_s * t / 2`.
+///
+/// Note: accurate absolute impedance plateaus require low-frequency / DC
+/// coverage in the sweep (missing frequencies below `f_min` are zero-filled
+/// by `time_domain_response`) and a sweep spacing `freq_step_hz` small
+/// enough that round-trip reflections fall before `T/2 = 1/(2*freq_step_hz)`.
+/// Errors for mixed-mode networks (call `to_single_ended()` first),
+/// out-of-range `port`, non-positive `z0`, non-positive/non-finite
+/// `velocity_m_per_s`, or invalid frequency grids.
+pub fn Network::tdr_profile(
+  self : Network,
+  port~ : Int32 = 0,
+  freq_step_hz? : Double,
+  velocity_m_per_s? : Double,
+) -> Result[TdrProfile, String] {
+  if self.is_mixed_mode() {
+    return Err(
+      "tdr_profile requires single-ended parameters; call to_single_ended() first",
+    )
+  }
+  if port < 0 || port >= self.ports {
+    return Err(
+      "port index \{port} out of range for a \{self.ports}-port network",
+    )
+  }
+  let port_z0 = match self.reference_impedances.get(port) {
+    Some(value) => value
+    None => self.z0
+  }
+  if port_z0 <= 0.0 || !port_z0.is_finite() {
+    return Err(
+      "port \{port + 1} reference impedance must be positive and finite, got \{port_z0}",
+    )
+  }
+  match velocity_m_per_s {
+    Some(v) =>
+      if v <= 0.0 || !v.is_finite() {
+        return Err(
+          "propagation velocity must be positive and finite, got \{v} m/s",
+        )
+      }
+    None => ()
+  }
+  let td = match self.time_domain_response(row=port, col=port, freq_step_hz?) {
+    Ok(v) => v
+    Err(message) => return Err(message)
+  }
+  let n = td.times.length()
+  let impedance : Array[Double] = Array::makei(n, fn(i) {
+    let rho = td.step[i]
+    let denom = 1.0 - rho
+    if denom.abs() <= 1.0e-12 {
+      let numer = 1.0 + rho
+      if numer > 0.0 {
+        @double.infinity
+      } else if numer < 0.0 {
+        -@double.infinity
+      } else {
+        0.0 / 0.0
+      }
+    } else {
+      port_z0 * (1.0 + rho) / denom
+    }
+  })
+  let distances : Array[Double]? = match velocity_m_per_s {
+    Some(v) => Some(Array::makei(n, fn(i) { 0.5 * v * td.times[i] }))
+    None => None
+  }
+  Ok({
+    dt: td.dt,
+    z0: port_z0,
+    velocity_m_per_s,
+    times: td.times,
+    distances,
+    step: td.step,
+    impedance,
+  })
+}

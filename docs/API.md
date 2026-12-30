@@ -42,6 +42,13 @@
 | `StabilityCircles { input, output }` | 输入（ΓS 平面）与输出（ΓL 平面）稳定性圆 |
 | `GainCircle { center, radius }` | 增益圆 `|gamma - center| = radius`（可用增益圆在 ΓS 平面，功率增益圆在 ΓL 平面） |
 | `TimeDomainResponse { dt, times, impulse, step }` | 时域响应；`dt` 秒，`times`/`impulse`/`step` 等长 |
+| `TdrProfile { dt, z0, velocity_m_per_s, times, distances, step, impedance }` | TDR 沿线阻抗剖面；提供速度时 `distances` 为 `Some(d)`（`d = v*t/2`），开路奇点记为 `±inf` |
+| `PassivityPoint { freq_hz, max_singular_value, margin, passed }` | 单频点无源性指标，`margin = 1 - max_singular_value` |
+| `PassivityReport { passed, points_checked, violation_count, worst_freq_hz, worst_max_singular_value, min_margin, points }` | 全频段结构化无源性诊断报告 |
+| `CausalityReport { row, col, total_energy, negative_time_energy, negative_energy_ratio, max_ratio_threshold, passed }` | 单参数时域负时间能量占比因果性诊断报告 |
+| `NoiseCorrelationMatrix { chain, wave, physically_realizable }` | 2×2 Hermitian 链式噪声相关矩阵 `C_A`（归一化至 `4kT0Δf`）、可选噪声波相关矩阵 `C_S`（归一化至 `kT0Δf`）与 Haus-Adler 物理可实现标志 |
+| `CascadeNoiseStage` / `CascadeNoiseResult` | 多级 Friis 级联噪声分析的逐级与总计结果（总噪声因子/系数、总可用增益及各级源/输出反射系数） |
+| `DifferentialMetrics { freq_hz, z_diff, z_comm, cmrr_db }` | 4 端口差分对单频点差分阻抗、共模阻抗与 CMRR（dB） |
 
 ## 解析（parse.mbt）
 
@@ -175,6 +182,29 @@ Touchstone 2.0 与 2.1 关键字行（支持 N 端口，含 `[Number of Ports] >
   `Network::is_passive` 检查所有频点。
 - 非方阵/ragged/空/非有限矩阵均返回明确错误而不是 panic。
 
+## 无源性与因果性诊断（diagnostics.mbt）
+
+- `max_singular_value(matrix)`：计算任意 N×N 复方阵的最大奇异值 `sigma_max(S)`；
+  1×1 与 2×2 采用精确闭式，N≥3 按最大元素缩放后构造 Hermitian Gram 矩阵
+  `H = SᴴS` 并嵌入 `2N×2N` 实对称矩阵以循环 Jacobi 求解（避免上下溢并精确处理
+  简并奇异值）；空/ragged/非有限矩阵返回 `Err`。
+- `Network::diagnose_passivity(tolerance~=1e-9)`：逐频点计算 `sigma_max(S)` 与
+  无源裕量 `1 - sigma_max`，检查 `sigma_max <= 1 + tolerance`，返回结构化
+  `PassivityReport`（总计是否通过、违约点数、最差频点、最大奇异值、最小裕量与
+  逐频点明细）。非 S 参数先转 S；空数据集或非法容差返回 `Err`。
+- `Network::diagnose_causality(row~=0, col~=0, freq_step_hz?, max_negative_energy_ratio~=0.01)`：
+  基于 `time_domain_response` 得到的离散 IFFT 冲激响应 `impulse[0..N-1]`，计算
+  负时间区（循环折叠下标 `N/2 + 1 ..< N`，对应 `t ∈ (-T/2, 0)`）的能量占比
+  `negative_time_energy / total_energy`，并与 `max_negative_energy_ratio`（须在
+  `[0, 1]` 内，默认 `0.01` 即 1%）比较返回 `CausalityReport`；全零响应安全返回
+  `negative_energy_ratio = 0.0`、`passed = true`（不除零）。
+  - **判据与局限**：严格因果系统的真实冲激响应满足 `h(t) = 0 (t < 0)`，负时间
+    能量占比接近 0，而超前相位/严重非因果拟合会显著推高该占比。须注意离散 IFFT
+    的三项固有局限：① 有限带宽未加窗截断会在 `t = 0` 附近产生对称 Gibbs sinc 旁瓣，
+    能量集中在 `t = 0` 的因果直通/端口面反射会向 `t < 0` 泄漏旁瓣能量；② 超过
+    `T/2 = 1/(2*freq_step_hz)` 的因果长时延会因周期混叠折叠进负时间区；③ `f_min > 0`
+    的扫频在低频段补零，会引入额外振铃。
+
 ## 混合模式 S/Y/Z 参数（mixed_mode.mbt）
 
 - `s_to_mixed_mode(s4)`：将 4 端口单端 S 矩阵（按端口对 1,2 和 3,4）
@@ -199,6 +229,16 @@ Touchstone 2.0 与 2.1 关键字行（支持 N 端口，含 `[Number of Ports] >
 - `Network::to_kind` 在混合模式网络上自动经单端转换 S/Y/Z 并回到原 `mixed_mode_order`
   （H/G 报错）；`cascade` / `renormalize` / `deembed_left` / `deembed_right` / `select_ports`
   要求单端网络，对混合模式网络返回提示先调用 `to_single_ended()` 的明确错误。
+- `differential_impedance(sdd, z0)`：`Z_diff = 2*z0*(1 + sdd)/(1 - sdd)`（Ω）；
+  `common_mode_impedance(scc, z0)`：`Z_comm = (z0/2)*(1 + scc)/(1 - scc)`（Ω）；
+  `z0 <= 0` 或开路奇点 `sdd/scc = 1` 返回 `Err`。
+- `cmrr_db(mixed)`：由混合模式 S 块计算共模抑制比 `20*log10(|Sdd21|/|Sdc21|)`（dB）；
+  理想对称零模态转换（`Sdc21 = 0` 且 `Sdd21 != 0`）返回 `+inf`，仅模态转换
+  （`Sdd21 = 0` 且 `Sdc21 != 0`）返回 `-inf`，`0/0` 返回明确错误。
+- `Network::differential_metrics_at(index, pair~=0)` /
+  `Network::differential_metrics(pair~=0)`：返回 4 端口网络单个频点或全扫频的
+  `DifferentialMetrics { freq_hz, z_diff, z_comm, cmrr_db }`（`pair = 0` 为输入差分对、
+  `pair = 1` 为输出差分对；单端 4 端口与含两对差/共模的 `[Mixed-Mode Order]` 网络均适用）。
 
 ## 去嵌入（deembed.mbt）
 
@@ -257,6 +297,22 @@ Touchstone 2.0 与 2.1 关键字行（支持 N 端口，含 `[Number of Ports] >
   `1-S11*Γs = 0` 或 `|Γout| >= 1` 返回错误。
 - `Network::available_gain_at(index, gamma_s)` / `Network::available_gain_db_at(index, gamma_s)`：
   网络版可用增益（线性 / dB），需 2 端口，非 S 参数先转 S。
+- `NoiseParams::correlation_matrix(z0, s_matrix?)`：由 `Fmin`/`Gamma_opt`/`Rn`
+  构造 2×2 Hermitian 链式噪声相关矩阵 `C_A`（归一化至 `4kT0Δf`，
+  `[[Rn, (Fmin-1)/2 - Rn*Yopt*], [(Fmin-1)/2 - Rn*Yopt, Rn*|Yopt|^2]]`），
+  提供 `s_matrix` 时同步计算归一化噪声波相关矩阵 `C_S = 4*T*C_A*Tᴴ`（无源网络
+  在 `T0` 下满足 Bosma 定理 `C_S = I - S Sᴴ`），并依 Haus-Adler 不等式
+  `4*Rn*Gopt >= Fmin - 1` 给出 `physically_realizable`；`z0 <= 0`、`rn < 0` 或
+  `Gamma_opt = -1` 返回 `Err`。
+- `Network::noise_correlation_at(freq_hz)`：2 端口单端网络在 `freq_hz` 处的
+  `NoiseCorrelationMatrix`（含 `chain` 与 `wave`）。
+- `friis_noise_factor(stages)` / `friis_noise_figure_db(stages_db)`：纯多级 Friis
+  公式 `F_total = F_1 + (F_2 - 1)/G_1 + (F_3 - 1)/(G_1*G_2) + ...`（`stages` 为线性
+  `(F, G)` 对，`stages_db` 为 `(NF_dB, G_dB)` 对）；空输入、`F < 1` 或 `G <= 0` 报错。
+- `cascade_noise_analysis(networks, freq_hz, gamma_s)`：多级 2 端口网络 Friis
+  级联噪声分析，逐级按 `Gamma_out = S22 + S12*S21*Gamma_s/(1 - S11*Gamma_s)`
+  传播级间失配反射系数并返回 `CascadeNoiseResult`；各网络须共享一致 `z0` 且含该频点
+  噪声参数，中间级可用增益为零或 `|Gamma_out| >= 1` 时返回明确错误。
 
 ## 稳定性圆（stability_circle.mbt）
 
@@ -299,6 +355,14 @@ Touchstone 2.0 与 2.1 关键字行（支持 N 端口，含 `[Number of Ports] >
   理想延迟线冲激峰出现在延迟时间附近，理想直通峰在 `t = 0`。
   频点少于 2 个、非递增、步长非法、所需 FFT 长度超过 `MAX_FFT_SIZE` 或下标越界返回错误。
 - `TimeDomainResponse::to_csv()`：导出 `time_s,impulse,step` CSV，每个采样点一行。
+- `Network::tdr_profile(port~=0, freq_step_hz?, velocity_m_per_s?)`：基于端口
+  `port`（0 基，默认 0 即 S11）的反射阶跃响应 `rho(t)` 计算 TDR 沿线表观阻抗剖面
+  `Z(t) = z0 * (1 + rho(t)) / (1 - rho(t))`（`z0` 取该端口参考阻抗），返回
+  `TdrProfile`；提供正有限传播速度 `velocity_m_per_s`（m/s）时同步输出单程物理距离轴
+  `d(t) = velocity_m_per_s * t / 2`。开路奇点 `|1 - rho| <= 1e-12` 记为 `±inf`
+  而不中断导出；准确阻抗平台需包含低频/DC 数据。
+- `TdrProfile::to_csv()`：无速度时导出 `time_s,step,impedance_ohm`，含速度时导出
+  `time_s,distance_m,step,impedance_ohm`。
 
 ## 导出（export.mbt / impedance.mbt）
 

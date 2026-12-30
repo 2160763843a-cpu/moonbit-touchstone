@@ -2,6 +2,23 @@
 
 本项目遵循语义化版本号；以下按版本记录主要变更。
 
+## v0.15.0
+
+RF 分析深化：TDR 阻抗剖面、无源性/因果性结构化诊断、噪声相关矩阵与多级 Friis 级联分析、差分指标。
+
+- **TDR 阻抗剖面**（`time_domain.mbt`）：
+  - 新增 `TdrProfile`、`Network::tdr_profile(port~, freq_step_hz?, velocity_m_per_s?)` 与 `TdrProfile::to_csv()`：基于端口反射阶跃响应 `rho(t)` 反推沿线表观阻抗 `Z(t) = z0 * (1 + rho(t)) / (1 - rho(t))`，提供传播速度 `velocity_m_per_s` 时按往返时间输出单程距离轴 `d(t) = v * t / 2`（CSV 自动切换 3/4 列）；开路奇点 `|1 - rho| <= 1e-12` 记为 `±inf` 不崩溃。
+  - 新增 50 Ω → 100 Ω 已知阻抗阶跃与 50 Ω → 75 Ω → 50 Ω 多重反射传输线解析验证测试。
+- **无源性与因果性结构化诊断**（`diagnostics.mbt`）：
+  - 新增 `max_singular_value(matrix)`（1×1/2×2 精确闭式 + N≥3 按尺度缩放的 Hermitian `SᴴS` 转 `2N×2N` 实对称循环 Jacobi 求解，防上下溢且支持简并奇异值）、`PassivityPoint`、`PassivityReport` 与 `Network::diagnose_passivity(tolerance~)`：逐频点输出 `sigma_max(S)` 与无源裕量 `1 - sigma_max`，汇总违约点数与最差频点。
+  - 新增 `CausalityReport` 与 `Network::diagnose_causality(row~, col~, freq_step_hz?, max_negative_energy_ratio~)`：以离散 IFFT 负时间区间（`N/2+1 ..< N`）能量占比评估因果性，并在文档中明确判据及带宽截断/周期混叠/缺失 DC 局限；全零响应安全返回 `0.0`。
+- **噪声相关矩阵与多级 Friis 级联噪声分析**（`noise.mbt`）：
+  - 新增 `NoiseCorrelationMatrix`、`NoiseParams::correlation_matrix(z0, s_matrix?)` 与 `Network::noise_correlation_at(freq_hz)`：由 `Fmin`/`Gamma_opt`/`Rn` 构造归一化链式噪声相关矩阵 `C_A`（验证精确复原任意源反射下的 `F(Ys)` 与 Haus-Adler 物理可实现判据 `4*Rn*Gopt >= Fmin - 1`）以及噪声波相关矩阵 `C_S`（在无源 6 dB 衰减器上验证 Bosma 定理 `C_S = I - S Sᴴ`）。
+  - 新增 `friis_noise_factor`、`friis_noise_figure_db`、`CascadeNoiseStage`、`CascadeNoiseResult` 与 `cascade_noise_analysis(networks, freq_hz, gamma_s)`：支持任意级数 Friis 噪声级联与级间失配反射系数递推，并在 2 级失配网络上与 Hillbrand-Russer 链矩阵级联 `C_A1 + A1*C_A2*A1ᴴ` 交叉验证一致（误差 `< 1e-12`）。
+- **差分指标**（`mixed_mode.mbt`）：
+  - 新增 `DifferentialMetrics`、`differential_impedance`、`common_mode_impedance`、`cmrr_db`、`Network::differential_metrics_at(index, pair~)` 与 `Network::differential_metrics(pair~)`：随频率输出差分阻抗（参考 `2*z0`）、共模阻抗（参考 `z0/2`）与 CMRR（`20*log10(|Sdd21|/|Sdc21|)`，理想对称返回 `+inf`，`0/0` 返回明确错误），同时支持单端 4 端口与 `[Mixed-Mode Order]` 网络，并以理想耦合差分对、时延偏斜 `20*log10(|cot(pi*f*dt)|)` 与幅度不平衡解析模型验证。
+  - 版本号 `0.15.0`（共 106 个测试全部通过）。
+
 ## v0.14.0
 
 Touchstone 2.1 规范覆盖补全、元数据往返、混合模式衔接与严格校验补强。

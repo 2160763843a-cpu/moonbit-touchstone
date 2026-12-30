@@ -22,11 +22,23 @@ pub fn available_gain(Array[Array[Complex]], Complex) -> Result[Double, String]
 
 pub fn available_gain_circle(Array[Array[Complex]], Double) -> Result[GainCircle, String]
 
+pub fn cascade_noise_analysis(Array[Network], Double, Complex) -> Result[CascadeNoiseResult, String]
+
+pub fn cmrr_db(MixedModeS) -> Result[Double, String]
+
+pub fn common_mode_impedance(Complex, Double) -> Result[Complex, String]
+
 pub fn convert_matrix(Array[Array[Complex]], ParamKind, ParamKind, Double) -> Result[Array[Array[Complex]], String]
+
+pub fn differential_impedance(Complex, Double) -> Result[Complex, String]
 
 pub fn format_fixed(Double, Int32) -> String
 
 pub fn format_freq(Double) -> String
+
+pub fn friis_noise_factor(Array[(Double, Double)]) -> Result[Double, String]
+
+pub fn friis_noise_figure_db(Array[(Double, Double)]) -> Result[Double, String]
 
 pub fn g_to_s(Array[Array[Complex]], Double) -> Result[Array[Array[Complex]], String]
 
@@ -45,6 +57,8 @@ pub fn inverse_fft(Array[Complex]) -> Result[Array[Complex], String]
 pub fn is_passive(Array[Array[Complex]], tolerance? : Double) -> Result[Bool, String]
 
 pub fn is_reciprocal(Array[Array[Complex]], tolerance? : Double) -> Result[Bool, String]
+
+pub fn max_singular_value(Array[Array[Complex]]) -> Result[Double, String]
 
 pub fn mixed_mode_ordered_to_s(Array[Array[Complex]], Array[MixedModeDescriptor]) -> Result[Array[Array[Complex]], String]
 
@@ -108,6 +122,39 @@ pub(all) struct BandMetric {
   passed : Bool
 }
 
+#derive(@debug.Debug)
+pub(all) struct CascadeNoiseResult {
+  freq_hz : Double
+  total_noise_factor : Double
+  total_noise_figure_db : Double
+  total_available_gain : Double
+  total_available_gain_db : Double
+  stages : Array[CascadeNoiseStage]
+}
+
+#derive(@debug.Debug)
+pub(all) struct CascadeNoiseStage {
+  stage_index : Int32
+  source_gamma : Complex
+  output_gamma : Complex
+  noise_factor : Double
+  noise_figure_db : Double
+  available_gain : Double
+  available_gain_db : Double
+  cumulative_noise_factor : Double
+}
+
+#derive(@debug.Debug)
+pub(all) struct CausalityReport {
+  row : Int32
+  col : Int32
+  total_energy : Double
+  negative_time_energy : Double
+  negative_energy_ratio : Double
+  max_ratio_threshold : Double
+  passed : Bool
+}
+
 #derive(Eq, @debug.Debug)
 pub(all) struct Complex {
   re : Double
@@ -139,6 +186,14 @@ pub(all) enum DataFormat {
   RI
   MA
   DB
+}
+
+#derive(@debug.Debug)
+pub(all) struct DifferentialMetrics {
+  freq_hz : Double
+  z_diff : Complex
+  z_comm : Complex
+  cmrr_db : Double
 }
 
 #derive(Eq, @debug.Debug)
@@ -202,6 +257,10 @@ pub fn Network::cascade(Self, Self) -> Result[Self, String]
 pub fn Network::check_band(Self, Double, Double, min_return_loss_db? : Double, max_insertion_loss_db? : Double) -> Result[BandCheck, String]
 pub fn Network::deembed_left(Self, Self) -> Result[Self, String]
 pub fn Network::deembed_right(Self, Self) -> Result[Self, String]
+pub fn Network::diagnose_causality(Self, row? : Int32, col? : Int32, freq_step_hz? : Double, max_negative_energy_ratio? : Double) -> Result[CausalityReport, String]
+pub fn Network::diagnose_passivity(Self, tolerance? : Double) -> Result[PassivityReport, String]
+pub fn Network::differential_metrics(Self, pair? : Int32) -> Result[Array[DifferentialMetrics], String]
+pub fn Network::differential_metrics_at(Self, Int32, pair? : Int32) -> Result[DifferentialMetrics, String]
 pub fn Network::freq_at(Self, Int32) -> Double?
 pub fn Network::freq_max(Self) -> Double?
 pub fn Network::freq_min(Self) -> Double?
@@ -217,6 +276,7 @@ pub fn Network::is_passive(Self, tolerance? : Double) -> Result[Bool, String]
 pub fn Network::is_reciprocal(Self, tolerance? : Double) -> Result[Bool, String]
 pub fn Network::matrix_at(Self, Int32) -> Array[Array[Complex]]?
 pub fn Network::mixed_mode_at(Self, Int32) -> Result[MixedModeS, String]
+pub fn Network::noise_correlation_at(Self, Double) -> Result[NoiseCorrelationMatrix, String]
 pub fn Network::noise_factor(Self, Double, Complex) -> Result[Double, String]
 pub fn Network::noise_figure_db(Self, Double, Complex) -> Result[Double, String]
 pub fn Network::noise_params_at(Self, Double) -> Result[NoiseParams, String]
@@ -233,6 +293,7 @@ pub fn Network::smith_chart_csv(Self) -> Result[String, String]
 pub fn Network::stability_at(Self, Int32) -> Result[Stability, String]
 pub fn Network::stability_circles_at(Self, Int32) -> Result[StabilityCircles, String]
 pub fn Network::summary(Self) -> String
+pub fn Network::tdr_profile(Self, port? : Int32, freq_step_hz? : Double, velocity_m_per_s? : Double) -> Result[TdrProfile, String]
 pub fn Network::time_domain_response(Self, row? : Int32, col? : Int32, freq_step_hz? : Double) -> Result[TimeDomainResponse, String]
 pub fn Network::to_csv(Self) -> String
 pub fn Network::to_g(Self) -> Result[Self, String]
@@ -250,12 +311,20 @@ pub fn Network::to_z(Self) -> Result[Self, String]
 pub fn Network::vswr_at(Self, Int32) -> Result[Double, String]
 
 #derive(@debug.Debug)
+pub(all) struct NoiseCorrelationMatrix {
+  chain : Array[Array[Complex]]
+  wave : Array[Array[Complex]]?
+  physically_realizable : Bool
+}
+
+#derive(@debug.Debug)
 pub(all) struct NoiseParams {
   freq : Double
   nf_min_db : Double
   gamma_opt : Complex
   rn_normalized : Double
 }
+pub fn NoiseParams::correlation_matrix(Self, Double, s_matrix? : Array[Array[Complex]]) -> Result[NoiseCorrelationMatrix, String]
 pub fn NoiseParams::noise_factor(Self, Complex) -> Result[Double, String]
 pub fn NoiseParams::noise_figure_db(Self, Complex) -> Result[Double, String]
 
@@ -268,6 +337,25 @@ pub(all) enum ParamKind {
   G
 }
 pub fn ParamKind::name(Self) -> String
+
+#derive(@debug.Debug)
+pub(all) struct PassivityPoint {
+  freq_hz : Double
+  max_singular_value : Double
+  margin : Double
+  passed : Bool
+}
+
+#derive(@debug.Debug)
+pub(all) struct PassivityReport {
+  passed : Bool
+  points_checked : Int32
+  violation_count : Int32
+  worst_freq_hz : Double
+  worst_max_singular_value : Double
+  min_margin : Double
+  points : Array[PassivityPoint]
+}
 
 #derive(@debug.Debug)
 pub(all) struct Stability {
@@ -289,6 +377,18 @@ pub(all) struct StabilityCircles {
   input : StabilityCircle
   output : StabilityCircle
 }
+
+#derive(@debug.Debug)
+pub(all) struct TdrProfile {
+  dt : Double
+  z0 : Double
+  velocity_m_per_s : Double?
+  times : Array[Double]
+  distances : Array[Double]?
+  step : Array[Double]
+  impedance : Array[Double]
+}
+pub fn TdrProfile::to_csv(Self) -> String
 
 #derive(@debug.Debug)
 pub(all) struct TimeDomainResponse {
