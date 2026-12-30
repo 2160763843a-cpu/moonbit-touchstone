@@ -47,7 +47,7 @@
   （`engine: "scikit-rf 1.9.0"`，`scikit_rf_available: true`，`scikit_rf_used: true`）。
 - 额外交叉核对了 Touchstone 1.0/2.0 噪声电阻 `Rn`（含 `examples/measured-amplifier.s2p`
   的 7.5–10.5 Ω）及 `scikit-rf` BSD 示例数据集解析结果，均与 `scikit-rf 1.9.0` 一致。
-- `moon test --deny-warn`：**96 个测试全部通过，failed: 0**；
+- `moon test --deny-warn`：v0.13.0 首次验证时 96 个测试全部通过，当前 v0.16.0 共 **117 个测试全部通过，failed: 0**；
   全部独立 `scikit-rf` 参考值断言均在 1e-9 容差内通过（实际误差 < 1e-13）。
 
 ## 复现

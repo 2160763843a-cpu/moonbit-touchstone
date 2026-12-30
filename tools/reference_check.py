@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """Generate independent numeric reference values for moonbit-touchstone.
 
-scikit-rf is preferred when available, but this environment does not have it
-installed; the script therefore implements the standard 2-port formulas with
-NumPy and records the engine used in evidence/reference.json.  The MoonBit
+scikit-rf is preferred when available; otherwise the script falls back to
+standard 2-port formulas implemented with NumPy.  Either way it records the
+engine actually used in evidence/reference.json.  The MoonBit
 test suite asserts against the generated JSON values (tolerance 1e-9).
 
 Reference operations on the same 1 GHz complex 2-port networks:

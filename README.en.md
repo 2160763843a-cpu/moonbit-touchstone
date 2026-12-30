@@ -142,7 +142,7 @@ moon run cmd/main -- examples/measured-antenna.s1p
 moon run cmd/main -- smith examples/skrf-ring-slot-measured.s1p -o smith.svg
 ```
 
-Install the library from mooncakes:
+Install the library from [mooncakes.io](https://mooncakes.io/docs/2160763843a-cpu/moonbit-touchstone):
 
 ```bash
 moon add 2160763843a-cpu/moonbit-touchstone
