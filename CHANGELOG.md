@@ -2,6 +2,27 @@
 
 本项目遵循语义化版本号；以下按版本记录主要变更。
 
+## v0.14.0
+
+Touchstone 2.1 规范覆盖补全、元数据往返、混合模式衔接与严格校验补强。
+
+- **Touchstone 2.1 与 1.1（TSIRD 4.1 / 5.1）支持**：
+  - 新增 `TouchstoneVersion`（`V1_0` / `V1_1` / `V2_0` / `V2_1`）与 `Network.version` 字段：识别 `[Version] 2.1` 并与 `[Version] 2.0` 共存（2.0 文件默认行为不变，仍写出 `[Version] 2.0`；2.1 文件写出时保留 `[Version] 2.1`）。
+  - 支持 IBIS Touchstone 2.1 规范（TSIRD 5.1）定义的 Touchstone 1.1 选项行每端口参考电阻 `# ... R n1 ... np`（仅限 1.x 选项行末尾；2.0/2.1 选项行多值 `R` 按规范报错并提示改用 `[Reference]`），可经 `to_touchstone_v2` 往返。
+  - 按 TSIRD 4.1 禁止 `[End]` 后出现非注释文本（返回带行号错误）。
+- **`[Begin Information]` / `[End Information]` 元数据与未知关键字策略**：
+  - 新增 `Network.information : Array[(String, String)]` 与 `Network::information_get(key)`（大小写不敏感查找），保留 `[Key] value`（含多行值）、`Key: Value` / `Key = Value` 与自由文本行，`to_touchstone_v2` 完整往返。
+  - 未知头部关键字行（位于 `[Version]` 与 `[Network Data]` 之间，含续行）按前向兼容策略跳过，不导致整体解析失败；数据段（`[Network Data]` / `[Noise Data]`）内的未知关键字仍报带行号错误。
+- **`[Mixed-Mode Order]` 元数据与混合模式转换衔接**：
+  - 新增 `MixedModeDescriptor`（`SingleEnded` / `Differential` / `Common`）与 `Network.mixed_mode_order`、`Network::is_mixed_mode()`，支持单行/多行 `[Mixed-Mode Order]` 解析、完整配对/端口覆盖/参数类型（仅 S/Y/Z）/同对等参考阻抗校验与 v2 写出往返。
+  - 依据 IBIS Touchstone 2.1 附录 A 新增通用 N 端口混合模式变换 `s_to_mixed_mode_ordered` / `mixed_mode_ordered_to_s`、`Network::to_mixed_mode(order)` 与 `Network::to_single_ended()`（覆盖 S/Y/Z 与含单端端口的广义混合模式）；`Network::mixed_mode_at` 自动识别已是混合模式的 4 端口网络并按 `mixed_mode_order` 直接提取 `sdd`/`sdc`/`scd`/`scc` 块，避免重复变换；`to_kind` 自动经单端转换。
+- **每端口 `[Reference]` 写出补全与复数拒绝**：
+  - 支持单行与多行 `[Reference]`（IBIS 2.1 示例 4/7），v2 writer 完整写出每端口正实参考阻抗并往返一致；依 IBIS Touchstone 2.0/2.1 规范（第 11 页）不支持复数/虚部参考阻抗，对非零虚部对（如 `50 10`）或复数字面量（如 `50+10j`）返回带行号明确错误。
+  - 新增 `Network::to_touchstone_v2_checked(format~, unit~, matrix_format~, version?) -> Result[String, String]`，在写出前校验每端口 `[Reference]`、混合模式配对阻抗、版本与信息段键合法性，不允许的情形返回明确错误。
+- **严格校验补强**：
+  - 补强关键字顺序校验（`[Version]` 须在首行、`#` 在 `[Number of Ports]` 前、中间头部关键字须在 `[Number of Ports]` 之后与 `[Network Data]` 之前、`[Noise Data]` 与 `[End]` 须在 `[Network Data]` 之后、1.x 文件禁用关键字行）、重复关键字与重复 `R` 校验、未闭合 `[Begin Information]`、`[Number of Noise Frequencies]` 与 `[Noise Data]` 配对及 2 端口限制、`[Number of Ports]` 与实际数据行宽/频点数不一致检测（所有新校验均附带 1 基行号）。
+  - 版本号 `0.14.0`（共 102 个测试全部通过）。
+
 ## v0.13.0
 
 验收加固：v0.12.0 复查修复、`scikit-rf 1.9.0` 真实对照验证与 BSD 许可实测数据集示例。

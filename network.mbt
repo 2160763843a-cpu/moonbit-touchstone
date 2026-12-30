@@ -31,6 +31,34 @@ pub fn ParamKind::name(self : ParamKind) -> String {
 }
 
 ///|
+/// Touchstone specification version of a parsed or constructed network.
+///
+/// - `V1_0`: Touchstone 1.0 (single reference impedance on the option line).
+/// - `V1_1`: Touchstone 1.1 (per-port reference resistances on the option line,
+///   defined by TSIRD 5.1 in the Touchstone 2.1 specification).
+/// - `V2_0`: Touchstone 2.0 (`[Version] 2.0`).
+/// - `V2_1`: Touchstone 2.1 (`[Version] 2.1`).
+#derive(Debug, Eq)
+pub(all) enum TouchstoneVersion {
+  V1_0
+  V1_1
+  V2_0
+  V2_1
+}
+
+///|
+/// Touchstone specification version string (`"1.0"`, `"1.1"`, `"2.0"`, or
+/// `"2.1"`).
+pub fn TouchstoneVersion::name(self : TouchstoneVersion) -> String {
+  match self {
+    V1_0 => "1.0"
+    V1_1 => "1.1"
+    V2_0 => "2.0"
+    V2_1 => "2.1"
+  }
+}
+
+///|
 /// One row of Touchstone noise parameters for a 2-port device, parsed
 /// either from a Touchstone 1.0 trailing noise block or a Touchstone 2.0
 /// `[Noise Data]` section.
@@ -72,10 +100,23 @@ pub(all) struct NoiseParams {
 ///   so `matrices[i][row][col]` is the parameter at `freqs[i]` for the
 ///   response at port `row + 1` due to excitation at port `col + 1`.
 ///   For a 2-port S matrix this is `[[S11, S12], [S21, S22]]`.
-/// - `noise`: noise parameters from a Touchstone 2.0 `[Noise Data]`
-///   section, empty when the file has none. Operations that change the
-///   reference impedance or parameter kind drop it, since the stored
-///   values are tied to the original `z0`.
+/// - `noise`: noise parameters from a Touchstone 1.0 trailing noise block
+///   or a Touchstone 2.0/2.1 `[Noise Data]` section, empty when the file
+///   has none. Operations that change the reference impedance or parameter
+///   kind drop it, since the stored values are tied to the original `z0`.
+/// - `version`: Touchstone specification version (`V1_0`, `V1_1`, `V2_0`,
+///   or `V2_1`) detected during parsing. `to_touchstone_v2` emits
+///   `[Version] 2.1` when `version == V2_1` and `[Version] 2.0` otherwise.
+/// - `information`: metadata key-value pairs parsed from a Touchstone
+///   2.0/2.1 `[Begin Information]` / `[End Information]` section (empty
+///   when absent). Free-form lines without a keyword or key-value
+///   separator are stored with an empty key `""`. Round-tripped by
+///   `to_touchstone_v2`.
+/// - `mixed_mode_order`: port descriptors from a Touchstone 2.0/2.1
+///   `[Mixed-Mode Order]` section (empty for conventional single-ended
+///   networks). When non-empty, `matrices` are stored in that mixed-mode
+///   row/column order and `to_single_ended` / `mixed_mode_at` /
+///   `to_touchstone_v2` preserve and convert it.
 #derive(Debug)
 pub(all) struct Network {
   ports : Int32
@@ -85,6 +126,30 @@ pub(all) struct Network {
   matrices : Array[Array[Array[Complex]]]
   noise : Array[NoiseParams]
   reference_impedances : Array[Double]
+  version : TouchstoneVersion
+  information : Array[(String, String)]
+  mixed_mode_order : Array[MixedModeDescriptor]
+}
+
+///|
+/// Whether the network stores mixed-mode data (`mixed_mode_order` is
+/// non-empty) rather than conventional single-ended parameters.
+pub fn Network::is_mixed_mode(self : Network) -> Bool {
+  self.mixed_mode_order.length() > 0
+}
+
+///|
+/// Look up the first metadata value matching `key` (case-insensitive) in
+/// `self.information`, or `None` if absent.
+pub fn Network::information_get(self : Network, key : String) -> String? {
+  let target = key.trim().to_upper()
+  for entry in self.information {
+    let (k, v) = entry
+    if k.trim().to_upper() == target {
+      return Some(v)
+    }
+  }
+  None
 }
 
 ///|

@@ -39,6 +39,11 @@ fn Network::deembed(
   if self.ports != 2 || fixture.ports != 2 {
     return Err("de-embedding is only defined for 2-port networks")
   }
+  if self.is_mixed_mode() || fixture.is_mixed_mode() {
+    return Err(
+      "de-embedding requires single-ended networks; call to_single_ended() first",
+    )
+  }
   if !self.has_uniform_reference() || !fixture.has_uniform_reference() {
     return Err("de-embedding requires uniform reference impedances")
   }
@@ -105,5 +110,8 @@ fn Network::deembed(
     matrices,
     noise: [],
     reference_impedances: [total.z0, total.z0],
+    version: total.version,
+    information: [],
+    mixed_mode_order: [],
   })
 }

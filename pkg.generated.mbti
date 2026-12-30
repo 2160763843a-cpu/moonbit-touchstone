@@ -46,6 +46,8 @@ pub fn is_passive(Array[Array[Complex]], tolerance? : Double) -> Result[Bool, St
 
 pub fn is_reciprocal(Array[Array[Complex]], tolerance? : Double) -> Result[Bool, String]
 
+pub fn mixed_mode_ordered_to_s(Array[Array[Complex]], Array[MixedModeDescriptor]) -> Result[Array[Array[Complex]], String]
+
 pub fn mixed_mode_to_s(MixedModeS) -> Result[Array[Array[Complex]], String]
 
 pub fn normalized_impedance(Complex, Double) -> Complex
@@ -79,6 +81,8 @@ pub fn s_to_g(Array[Array[Complex]], Double) -> Result[Array[Array[Complex]], St
 pub fn s_to_h(Array[Array[Complex]], Double) -> Result[Array[Array[Complex]], String]
 
 pub fn s_to_mixed_mode(Array[Array[Complex]]) -> Result[MixedModeS, String]
+
+pub fn s_to_mixed_mode_ordered(Array[Array[Complex]], Array[MixedModeDescriptor]) -> Result[Array[Array[Complex]], String]
 
 pub fn stability(Array[Array[Complex]]) -> Result[Stability, String]
 
@@ -161,6 +165,14 @@ pub(all) enum MatrixFormat {
 }
 pub fn MatrixFormat::name(Self) -> String
 
+#derive(Eq, @debug.Debug)
+pub(all) enum MixedModeDescriptor {
+  SingleEnded(Int32)
+  Differential(Int32, Int32)
+  Common(Int32, Int32)
+}
+pub fn MixedModeDescriptor::name(Self) -> String
+
 #derive(@debug.Debug)
 pub(all) struct MixedModeS {
   sdd : Array[Array[Complex]]
@@ -179,6 +191,9 @@ pub(all) struct Network {
   matrices : Array[Array[Array[Complex]]]
   noise : Array[NoiseParams]
   reference_impedances : Array[Double]
+  version : TouchstoneVersion
+  information : Array[(String, String)]
+  mixed_mode_order : Array[MixedModeDescriptor]
 }
 pub fn Network::available_gain_at(Self, Int32, Complex) -> Result[Double, String]
 pub fn Network::available_gain_circle_at(Self, Int32, Double) -> Result[GainCircle, String]
@@ -193,9 +208,11 @@ pub fn Network::freq_min(Self) -> Double?
 pub fn Network::group_delay_at(Self, Int32) -> Result[Double, String]
 pub fn Network::group_delays(Self) -> Result[Array[Double], String]
 pub fn Network::has_uniform_reference(Self) -> Bool
+pub fn Network::information_get(Self, String) -> String?
 pub fn Network::input_impedance_at(Self, Int32, port? : Int32) -> Result[Complex, String]
 pub fn Network::insertion_loss_at(Self, Int32) -> Result[Double, String]
 pub fn Network::interpolate_at(Self, Double) -> Result[Array[Array[Complex]], String]
+pub fn Network::is_mixed_mode(Self) -> Bool
 pub fn Network::is_passive(Self, tolerance? : Double) -> Result[Bool, String]
 pub fn Network::is_reciprocal(Self, tolerance? : Double) -> Result[Bool, String]
 pub fn Network::matrix_at(Self, Int32) -> Array[Array[Complex]]?
@@ -222,9 +239,12 @@ pub fn Network::to_g(Self) -> Result[Self, String]
 pub fn Network::to_h(Self) -> Result[Self, String]
 pub fn Network::to_json(Self) -> String
 pub fn Network::to_kind(Self, ParamKind) -> Result[Self, String]
+pub fn Network::to_mixed_mode(Self, Array[MixedModeDescriptor]) -> Result[Self, String]
 pub fn Network::to_s(Self) -> Result[Self, String]
+pub fn Network::to_single_ended(Self) -> Result[Self, String]
 pub fn Network::to_touchstone(Self, format? : DataFormat, unit? : FreqUnit) -> String
 pub fn Network::to_touchstone_v2(Self, format? : DataFormat, unit? : FreqUnit, matrix_format? : MatrixFormat) -> String
+pub fn Network::to_touchstone_v2_checked(Self, format? : DataFormat, unit? : FreqUnit, matrix_format? : MatrixFormat, version? : TouchstoneVersion) -> Result[String, String]
 pub fn Network::to_y(Self) -> Result[Self, String]
 pub fn Network::to_z(Self) -> Result[Self, String]
 pub fn Network::vswr_at(Self, Int32) -> Result[Double, String]
@@ -278,6 +298,15 @@ pub(all) struct TimeDomainResponse {
   step : Array[Double]
 }
 pub fn TimeDomainResponse::to_csv(Self) -> String
+
+#derive(Eq, @debug.Debug)
+pub(all) enum TouchstoneVersion {
+  V1_0
+  V1_1
+  V2_0
+  V2_1
+}
+pub fn TouchstoneVersion::name(Self) -> String
 
 // Type aliases
 

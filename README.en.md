@@ -19,33 +19,37 @@ or automated acceptance checks in toolchains.
 
 ## Features
 
-- **Parsing** Touchstone 1.0 and 2.0 (1-port, 2-port and arbitrary N-port):
-  option lines `# unit parameter format R impedance` (Hz/kHz/MHz/GHz,
-  S/Y/Z/H/G, RI/MA/DB), `!` comments, continuation across lines, frequencies
-  normalized to Hz. 1-port files read `S11`; 2-port files preserve the
-  standard `11 21 12 22` order; 3+ port files are read as an N×N matrix
-  row-major across lines. Convenience entries `parse_s3p` / `parse_s4p`,
-  arbitrary-N `parse_touchstone(text, ports)` and multi-line-aware
-  `parse_touchstone_auto` are provided. Touchstone 1.0 `Y`/`Z`/`H`/`G`
-  parameters are automatically un-normalized by `R` into physical units and
-  trailing 2-port v1.0 noise blocks (normalized `Rn/R`, triggered when
-  frequency drops to `<=` the previous frequency) are supported; Touchstone
-  2.0 keeps physical units for `Y`/`Z`/`H`/`G` and `[Noise Data]` `Rn` (ohms).
-  Touchstone 2.0 keyword lines support `[Version]`, `[Number of Ports]`,
-  `[Number of Frequencies]`, `[Reference]` (overrides option-line `R`,
-  supports per-port real reference impedances stored in
-  `Network.reference_impedances` and preserved by v2 writing),
-  `[Matrix Format]` (`Full` / `Lower` / `Upper`; triangular formats are
-  row-wise including the diagonal and reconstruct symmetry),
-  `[Two-Port Data Order]` (`21_12` / `12_21`),
-  `[Network Data]`, `[Noise Data]`, information section skipping and `[End]`;
-  declared port and frequency counts are checked against the data. Parse
-  errors return line-numbered `Err` values and never panic.
+- **Parsing** Touchstone 1.0, 1.1, 2.0, and 2.1 (1-port, 2-port, and
+  arbitrary N-port): option lines `# unit parameter format R impedance`
+  (Hz/kHz/MHz/GHz, S/Y/Z/H/G, RI/MA/DB, including Touchstone 1.1 TSIRD 5.1
+  per-port `R n1 ... np`), `!` comments, continuation across lines,
+  frequencies normalized to Hz. 1-port files read `S11`; 2-port files
+  preserve the standard `11 21 12 22` order; 3+ port files are read as an
+  N×N matrix row-major across lines. Convenience entries `parse_s3p` /
+  `parse_s4p`, arbitrary-N `parse_touchstone(text, ports)` and
+  multi-line-aware `parse_touchstone_auto` are provided. Touchstone 1.0/1.1
+  `Y`/`Z`/`H`/`G` parameters are automatically un-normalized by `R` into
+  physical units and trailing 2-port noise blocks are supported; Touchstone
+  2.0/2.1 keeps physical units for `Y`/`Z`/`H`/`G` and `[Noise Data]` `Rn`
+  (ohms). Touchstone 2.0/2.1 keyword lines support `[Version]` (`2.0` /
+  `2.1`), `[Number of Ports]`, `[Number of Frequencies]`,
+  `[Number of Noise Frequencies]`, single/multi-line `[Reference]` (positive
+  real per-port reference resistances stored in
+  `Network.reference_impedances`; complex values rejected with line-numbered
+  errors per spec), `[Matrix Format]` (`Full` / `Lower` / `Upper`),
+  `[Two-Port Data Order]` (`21_12` / `12_21`), single/multi-line
+  `[Mixed-Mode Order]`, `[Begin Information]` / `[End Information]`
+  (preserved as key-value metadata in `Network.information` and
+  round-tripped), `[Network Data]`, `[Noise Data]` and `[End]` (TSIRD 4.1
+  forbids non-comment content after `[End]`). Unknown header keyword lines
+  are skipped for forward compatibility; keyword ordering errors, duplicate
+  keywords, and port/data mismatches return line-numbered `Err` values and
+  never panic.
 - **Complex numbers** `Complex`: overloaded `+ - * /` and unary `-`,
   magnitude, phase, polar constructors.
 - **Data model** `Network { ports, z0, kind, freqs, matrices, noise,
-  reference_impedances }` with matrix and per-parameter access by frequency
-  point.
+  reference_impedances, version, information, mixed_mode_order }` with
+  matrix/parameter access plus `information_get` and `is_mixed_mode`.
 - **N-port operations**: `select_ports` picks an arbitrary port subset
   (remaining ports terminated in their reference impedances, returning the
   principal-submatrix subnetwork); N-port `renormalize` uses the matrix
@@ -54,15 +58,18 @@ or automated acceptance checks in toolchains.
 - **Parameter conversions**: S↔Z, S↔Y (with matrix inversion; singular
   matrices return errors), 2-port S↔H/G (hybrid / inverse hybrid), 2-port
   S↔ABCD, two 2-port network cascade, reference impedance renormalization.
-- **Mixed-mode S**: 4-port single-ended S matrix ↔ mixed-mode blocks
-  (`Sdd` / `Sdc` / `Scd` / `Scc`, normalized differential/common-mode
-  transform and inverse, plus `Network::mixed_mode_at(index)`).
+- **Mixed-mode S/Y/Z**: 4-port single-ended S matrix ↔ mixed-mode blocks
+  (`Sdd` / `Sdc` / `Scd` / `Scc`), plus general N-port `[Mixed-Mode Order]`
+  transforms per Touchstone 2.1 Appendix A (`s_to_mixed_mode_ordered`,
+  `mixed_mode_ordered_to_s`, `Network::to_mixed_mode`, `to_single_ended`;
+  `Network::mixed_mode_at` handles both single-ended and already mixed-mode
+  4-port networks).
 - **Writing**: `Network::to_touchstone` serializes back to Touchstone 1.0
   text with optional RI/MA/DB format and frequency unit, matching the parser;
-  `Network::to_touchstone_v2` writes Touchstone 2.0 keyword headers,
-  `[Network Data]`, `[Reference]` (preserving per-port reference
-  impedances), `[Noise Data]` and `[End]`, with N-port data round-tripping
-  through the parser.
+  `Network::to_touchstone_v2` / `to_touchstone_v2_checked` write Touchstone
+  2.0/2.1 keyword headers, full per-port `[Reference]`, `[Mixed-Mode Order]`,
+  `[Begin Information]`, `[Network Data]`, `[Noise Data]` and `[End]`, with
+  N-port data and metadata round-tripping through the parser.
 - **Interpolation**: `interpolate_at` / `resample` perform complex-domain
   linear interpolation to align different frequency sweeps; out-of-range
   requests return errors instead of extrapolating.
@@ -196,11 +203,11 @@ moon run cmd/main -- examples/measured-antenna.s1p
 | Category | API |
 | --- | --- |
 | Parsing | `parse_s1p(text)`, `parse_s2p(text)`, `parse_s3p(text)`, `parse_s4p(text)`, `parse_touchstone(text, ports)` (any N), `parse_touchstone_auto(text)` — all return `Result[Network, String]` |
-| Data | `Network::point_count / freq_at / matrix_at / param_at / freq_min / freq_max` |
+| Data | `Network::point_count / freq_at / matrix_at / param_at / freq_min / freq_max / is_mixed_mode / information_get`, `TouchstoneVersion` |
 | N-port | `Network::select_ports(ports)`, `Network::reduce_to_one_port(port~)`, N-port `renormalize`, `is_reciprocal`, `is_passive`, `Network::is_reciprocal / is_passive` |
 | Conversions | `Network::to_s / to_y / to_z / to_h / to_g / to_kind`, `convert_matrix`, `s_to_abcd`, `abcd_to_s`, `s_to_h / h_to_s / s_to_g / g_to_s` |
-| Mixed-mode | `s_to_mixed_mode`, `mixed_mode_to_s`, `MixedModeS { sdd, sdc, scd, scc }`, `Network::mixed_mode_at(index)` |
-| Writing | `Network::to_touchstone(format~, unit~)`, `Network::to_touchstone_v2(format~, unit~, matrix_format~)`, `FreqUnit`, `MatrixFormat` |
+| Mixed-mode | `s_to_mixed_mode`, `mixed_mode_to_s`, `s_to_mixed_mode_ordered`, `mixed_mode_ordered_to_s`, `MixedModeS`, `MixedModeDescriptor`, `Network::to_mixed_mode / to_single_ended / mixed_mode_at` |
+| Writing | `Network::to_touchstone(format~, unit~)`, `Network::to_touchstone_v2(format~, unit~, matrix_format~)`, `Network::to_touchstone_v2_checked(...)`, `FreqUnit`, `MatrixFormat` |
 | Interpolation | `Network::interpolate_at / param_interpolated_at / resample` |
 | Combining | `Network::cascade(other)`, `Network::renormalize(new_z0)`, `Network::deembed_left / deembed_right(fixture)` |
 | Metrics | `return_loss_db`, `insertion_loss_db`, `vswr`, `Network::return_loss_at / insertion_loss_at / vswr_at / group_delay_at / group_delays`, `stability`, `Network::stability_at`, `input_impedance`, `reflection_coefficient`, `Network::input_impedance_at`, `Network::check_band`, `BandCheck`, `BandMetric` |
@@ -245,12 +252,11 @@ all-target tests on Ubuntu / macOS / Windows.
 analytic formulas with `scikit_rf_used: false` only when `scikit-rf` is not
 installed). MoonBit tests assert element-wise equality within an absolute
 tolerance of **1e-9**. See [docs/VALIDATION.md](docs/VALIDATION.md) for the
-method and reproduction command. The suite currently has **96** passing tests.
+method and reproduction command. The suite currently has **102** passing tests.
 
 ## Roadmap
 
 - Magnitude/phase SVG plot export
-- Touchstone 2.0 `[Mixed-Mode Order]` and configurable 4-port differential port pairing
 - Magnitude/unwrapped-phase interpolation and time-domain windowing / DC extrapolation options
 
 ## License

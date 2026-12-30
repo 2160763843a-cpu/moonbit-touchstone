@@ -53,6 +53,11 @@ pub fn Network::select_ports(
   if self.ports < 1 {
     return Err("select_ports requires a network with at least one port")
   }
+  if self.is_mixed_mode() {
+    return Err(
+      "select_ports requires single-ended parameters; call to_single_ended() first",
+    )
+  }
   if ports.length() == 0 {
     return Err("select_ports requires at least one selected port")
   }
@@ -109,6 +114,9 @@ pub fn Network::select_ports(
     matrices,
     noise: [],
     reference_impedances: refs,
+    version: s.version,
+    information: [],
+    mixed_mode_order: [],
   })
 }
 
